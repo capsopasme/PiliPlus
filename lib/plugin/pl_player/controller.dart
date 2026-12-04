@@ -1014,6 +1014,53 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
   }
 
+  /// 起播计时：mpv 内部各阶段（只在「显示起播耗时」开启时订阅，结束即取消）
+  List<StreamSubscription>? _traceSubs;
+
+  void _startTraceSubs(Player player) {
+    _cancelTraceSubs();
+    if (!StartupTrace.active) return;
+    final stream = player.stream;
+    final done = <String>{};
+    void once(String label) {
+      if (done.add(label)) StartupTrace.mark(label);
+    }
+
+    bool real(String id) => id != 'auto' && id != 'no';
+    _traceSubs = [
+      // 轨道列表出现：视频、音频两条 CDN 连接都已建立并读完文件头
+      stream.tracks.listen((tracks) {
+        if (tracks.video.any((e) => real(e.id))) once('视频轨识别');
+        if (tracks.audio.any((e) => real(e.id))) once('音频轨识别');
+      }),
+      stream.duration.listen((d) {
+        if (d > Duration.zero) once('文件加载完成');
+      }),
+      // 解封装缓存里开始有数据
+      stream.buffer.listen((d) {
+        if (d > Duration.zero) once('开始有缓冲');
+      }),
+      stream.audioParams.listen((p) {
+        if (p.sampleRate != null) once('音频解码就绪');
+      }),
+      // video-out-params：第一帧解码完成、交给输出
+      stream.videoParams.listen((p) {
+        if (p.w != null) once('视频首帧解码');
+      }),
+    ];
+  }
+
+  void _cancelTraceSubs() {
+    final subs = _traceSubs;
+    _traceSubs = null;
+    subs?.forEach((e) => e.cancel());
+  }
+
+  void _finishTrace(String label) {
+    _cancelTraceSubs();
+    StartupTrace.finish(label);
+  }
+
   /// [_createVideoController] 正在创建播放器（此时 [_pendingPlayer] 已清空）
   bool _creatingPlayer = false;
 
@@ -1140,6 +1187,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     assert(!isLive || seekTo == null);
     StartupTrace.mark('开始打开');
+    _startTraceSubs(player);
     await player.open(
       Media(
         video,
@@ -1151,7 +1199,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (StartupTrace.active) {
       StartupTrace.mark('打开完成');
       _videoController?.waitUntilFirstFrameRendered.then(
-        (_) => StartupTrace.finish('首帧'),
+        (_) => _finishTrace('首帧'),
       );
     }
   }
@@ -1330,7 +1378,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           if (playerStatus.isPlaying) {
             // 没收到首帧回调时（如复用已有播放器），以进度开始走动作为结束点
             if (StartupTrace.active) {
-              StartupTrace.finish('进度开始走动');
+              _finishTrace('进度开始走动');
             }
             if (_refreshRateLimitPending) {
               _refreshRateLimitPending = false;
@@ -2118,6 +2166,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _removeListeners();
+    _cancelTraceSubs();
     _positionListeners.clear();
     _statusListeners.clear();
     _stopWakeLockTimer();
