@@ -117,7 +117,8 @@ class _PlDanmakuState extends State<PlDanmaku> {
       final blockColorful = DanmakuOptions.blockColorful;
       final danmakuWeight = DanmakuOptions.danmakuWeight;
       for (DanmakuElem e in currentDanmakuList) {
-        if (e.weight < danmakuWeight) return;
+        // 同一时间点的弹幕没有按权重排序，不能用 return，否则后面的弹幕全被丢掉
+        if (e.weight < danmakuWeight) continue;
         if (e.mode == 7) {
           try {
             _controller!.addDanmaku(

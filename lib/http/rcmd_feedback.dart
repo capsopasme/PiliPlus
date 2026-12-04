@@ -74,30 +74,37 @@ abstract final class RcmdFeedback {
       ).join(),
     );
 
-    Request().get(
-      '${HttpString.appBaseUrl}/x/v2/view',
-      queryParameters: {
-        ..._identity,
-        'aid': aid,
-        'autoplay': 0,
-        'from': 7,
-        'from_spmid': 'tm.recommend.0.0',
-        'spmid': 'main.ugc-video-detail.0.0',
-        'plat': 0,
-        'fnval': 976,
-        'fnver': 0,
-        'fourk': 1,
-        'qn': 32,
-        'force_host': 2,
-        'trackid': ?item.trackId,
-      },
-      options: Options(
-        // 由拦截器补 access_key 并签名；保留国际版的 app-key 头
-        extra: {'account': account, keepAppKeyHeader: true},
-        headers: _headers,
+    // 推迟发送：点开视频的头几秒是起播的关键时间，这个回传请求的响应
+    // （完整的 app 端详情）会与播放地址、CDN 首包争抢带宽和解析时间
+    Future.delayed(
+      _clickDelay,
+      () => Request().get(
+        '${HttpString.appBaseUrl}/x/v2/view',
+        queryParameters: {
+          ..._identity,
+          'aid': aid,
+          'autoplay': 0,
+          'from': 7,
+          'from_spmid': 'tm.recommend.0.0',
+          'spmid': 'main.ugc-video-detail.0.0',
+          'plat': 0,
+          'fnval': 976,
+          'fnver': 0,
+          'fourk': 1,
+          'qn': 32,
+          'force_host': 2,
+          'trackid': ?item.trackId,
+        },
+        options: Options(
+          // 由拦截器补 access_key 并签名；保留国际版的 app-key 头
+          extra: {'account': account, keepAppKeyHeader: true},
+          headers: _headers,
+        ),
       ),
     );
   }
+
+  static const _clickDelay = Duration(seconds: 5);
 
   /// 播放心跳（暂停 / 播完 / 退出时）。[progress] 为秒，-1 表示已播完
   static void onHeartbeat({
