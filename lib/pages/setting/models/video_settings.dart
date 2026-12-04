@@ -69,6 +69,13 @@ List<SettingsModel> get videoSettings => [
     ),
   ],
   const SwitchModel(
+    title: '显示起播耗时',
+    subtitle: '打开视频后，在首帧出现时提示从点击到首帧各阶段的耗时（毫秒），用于排查起播速度',
+    leading: Icon(Icons.timer_outlined),
+    setKey: SettingBoxKey.showStartupTime,
+    defaultVal: false,
+  ),
+  const SwitchModel(
     title: '免登录1080P',
     subtitle: '免登录查看1080P视频',
     leading: Icon(Icons.hd_outlined),

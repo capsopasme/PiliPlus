@@ -47,6 +47,7 @@ import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/startup_trace.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -993,21 +994,32 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   ///
   /// 以前要等播放地址返回后才开始创建，这段本地初始化完全串在网络请求后面。
   /// 创建好的播放器由 [setDataSource] 接手；页面在接手前关闭时由 [dispose] 释放。
+  ///
+  /// 注意 mpv_create/mpv_initialize 在主线程同步执行，调用方应避开页面转场
+  /// 和发请求的时机（见视频页 videoSourceInit）。
   void preparePlayer() {
     if (_playerCount == 0 ||
+        _creatingPlayer ||
         _videoPlayerController != null ||
         _pendingPlayer != null) {
       return;
     }
     final future = _pendingPlayer = _initPlayer();
-    // 失败时清掉，setDataSource 会再按原流程创建一次
     future.then<void>(
-      (_) {},
+      (_) => StartupTrace.mark('播放器预创建完成'),
+      // 失败时清掉，setDataSource 会再按原流程创建一次
       onError: (Object _) {
         if (identical(_pendingPlayer, future)) _pendingPlayer = null;
       },
     );
   }
+
+  /// [_createVideoController] 正在创建播放器（此时 [_pendingPlayer] 已清空）
+  bool _creatingPlayer = false;
+
+  /// 起播后（播放进度开始走动）再把屏幕限制为 60Hz：切换显示模式在部分机型上
+  /// 会让画面顿一两帧，放在起播那一刻会推迟首帧上屏
+  bool _refreshRateLimitPending = false;
 
   late final buffer = Pref.initBuffer(_playbackSpeed.value);
   late final liveBuffer = Pref.initLiveBuffer();
@@ -1064,7 +1076,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (player == null) {
       final pending = _pendingPlayer;
       _pendingPlayer = null;
-      player = await (pending ?? _initPlayer());
+      _creatingPlayer = true;
+      try {
+        player = await (pending ?? _initPlayer());
+      } finally {
+        _creatingPlayer = false;
+      }
+      StartupTrace.mark('播放器就绪');
       if (_playerCount == 0) {
         _removeListeners();
         player.dispose();
@@ -1081,10 +1099,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         WindowUtils.setVideoBackground(true);
       }
       // 竖屏小窗与全屏都限制：竖屏播放（尤其开着弹幕时）若跟随 120Hz，
-      // 弹幕 Ticker 每个 vsync 都要渲染一帧，功耗约为 60Hz 时的两倍
-      if (_lowPowerRefreshRate) {
-        DisplayModeUtils.limitForPlayback();
-      }
+      // 弹幕 Ticker 每个 vsync 都要渲染一帧，功耗约为 60Hz 时的两倍。
+      // 实际切换推迟到起播后，见 [_refreshRateLimitPending]
+      _refreshRateLimitPending = _lowPowerRefreshRate;
       if (isAnim && superResolutionType.value != .disable) {
         await setShader();
       }
@@ -1122,6 +1139,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!isLive) audioNormalizationExtras(volume, map: extras);
 
     assert(!isLive || seekTo == null);
+    StartupTrace.mark('开始打开');
     await player.open(
       Media(
         video,
@@ -1130,6 +1148,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ),
       play: false,
     );
+    if (StartupTrace.active) {
+      StartupTrace.mark('打开完成');
+      _videoController?.waitUntilFirstFrameRendered.then(
+        (_) => StartupTrace.finish('首帧'),
+      );
+    }
   }
 
   /// B站播放地址带 deadline 参数（约 2 小时有效）。过期后 CDN 只返回几百字节的
@@ -1303,6 +1327,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         final posInSeconds = position.inSeconds;
 
         if (posInSeconds != this.position.value) {
+          if (playerStatus.isPlaying) {
+            // 没收到首帧回调时（如复用已有播放器），以进度开始走动作为结束点
+            if (StartupTrace.active) {
+              StartupTrace.finish('进度开始走动');
+            }
+            if (_refreshRateLimitPending) {
+              _refreshRateLimitPending = false;
+              DisplayModeUtils.limitForPlayback();
+            }
+          }
           if (posInSeconds == 0 && playerStatus.isPlaying) {
             _updatePlaybackState(position: position);
           }

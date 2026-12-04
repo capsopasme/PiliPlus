@@ -23,6 +23,7 @@ abstract final class SettingBoxKey {
       lowPowerBgNoVideo = 'lowPowerBgNoVideo',
       lowPowerRefreshRate = 'lowPowerRefreshRate',
       lowPowerNetwork = 'lowPowerNetwork',
+      showStartupTime = 'showStartupTime',
       p1080 = 'p1080',
       enableAutoEnter = 'enableAutoEnter',
       enableAutoExit = 'enableAutoExit',
