@@ -615,9 +615,31 @@ class DownloadService extends GetxService {
     }
   }
 
+  /// 同一个 entry.json 的写入按顺序排队，避免两次写入共用同一个临时文件
+  final Map<String, Future<void>> _entryJsonWrites = {};
+
+  /// 先写临时文件再重命名（同目录 rename 是原子的）：写到一半被杀进程时
+  /// 旧的 entry.json 仍然完整，离线缓存不会因此读不出来
   Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) {
-    final entryJsonFile = File(path.join(entry.entryDirPath, _entryFile));
-    return entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
+    final filePath = path.join(entry.entryDirPath, _entryFile);
+    // 内容在调用时就序列化，排队期间 entry 被修改也不影响本次写入的内容
+    final content = jsonEncode(entry.toJson());
+    Future<void> write() async {
+      final tmp = File('$filePath.tmp');
+      await tmp.writeAsString(content, flush: true);
+      await tmp.rename(filePath);
+    }
+
+    final prev = _entryJsonWrites[filePath];
+    final next = prev == null
+        ? write()
+        : prev.catchError((_) {}).then((_) => write());
+    _entryJsonWrites[filePath] = next;
+    return next.whenComplete(() {
+      if (identical(_entryJsonWrites[filePath], next)) {
+        _entryJsonWrites.remove(filePath);
+      }
+    });
   }
 
   void _onReceive(int progress, int total) {

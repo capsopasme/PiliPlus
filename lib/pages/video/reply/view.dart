@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:PiliPlus/common/skeleton/video_reply.dart';
 import 'package:PiliPlus/common/sliver_single_child_delegate.dart';
 import 'package:PiliPlus/common/style.dart';
@@ -49,8 +51,50 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
     super.initState();
     _videoReplyController = Get.find<VideoReplyController>(tag: heroTag);
     if (_videoReplyController.loadingState.value is Loading) {
-      _videoReplyController.queryData();
+      _queryWhenPlayerReady();
     }
+  }
+
+  Worker? _videoStateWorker;
+  Timer? _queryTimer;
+  bool _queried = false;
+
+  void _query() {
+    if (_queried || !mounted) return;
+    _queried = true;
+    _videoStateWorker?.dispose();
+    _videoStateWorker = null;
+    _queryTimer?.cancel();
+    _queryTimer = null;
+    _videoReplyController.queryData();
+  }
+
+  /// 默认展示评论区时，评论请求和头像图片若与起播同时进行，会争抢带宽和主线程。
+  /// 自动播放时等播放器就绪后再稍等片刻加载；无论如何最多等 [_maxDelay]。
+  void _queryWhenPlayerReady() {
+    final videoCtr = _videoReplyController.videoCtr;
+    if (!videoCtr.autoPlay ||
+        videoCtr.isFileSource ||
+        videoCtr.videoState.value) {
+      _query();
+      return;
+    }
+    _videoStateWorker = once<bool>(videoCtr.videoState, (ready) {
+      if (!ready) return;
+      _queryTimer?.cancel();
+      _queryTimer = Timer(_afterReadyDelay, _query);
+    });
+    _queryTimer = Timer(_maxDelay, _query);
+  }
+
+  static const _afterReadyDelay = Duration(milliseconds: 800);
+  static const _maxDelay = Duration(seconds: 3);
+
+  @override
+  void dispose() {
+    _videoStateWorker?.dispose();
+    _queryTimer?.cancel();
+    super.dispose();
   }
 
   @override

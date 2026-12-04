@@ -201,6 +201,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     videoDetailController = Get.put(VideoDetailController(), tag: heroTag);
 
+    // 先发播放地址请求、并行创建播放器，再创建简介控制器（它会立即发出简介、标签等请求）：
+    // 起播的关键路径排在最前面，不被其他请求占用连接
+    videoSourceInit();
+
     introController = _initIntroCtr();
 
     _setPlayCallBack();
@@ -219,8 +223,6 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         tag: heroTag,
       );
     }
-
-    videoSourceInit();
 
     if (videoDetailController.directFullScreen) {
       // 等首帧后才拿得到路由（转场动画）；全屏布局在下一帧生效
@@ -259,6 +261,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   // 获取视频资源，初始化播放器
   void videoSourceInit() {
+    if (videoDetailController.autoPlay) {
+      // 播放器（mpv + 纹理）的创建与播放地址请求并行，而不是等地址返回后才开始
+      videoDetailController.plPlayerController.preparePlayer();
+    }
     videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;

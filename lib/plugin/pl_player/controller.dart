@@ -444,6 +444,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late final reverseFromFirst = Pref.reverseFromFirst;
   late final horizontalPreview = Pref.horizontalPreview;
   late final showDmChart = Pref.showDmChart;
+
   /// 显示视频分段信息（进度条分段 + 底栏分段按钮），可在视频页「更多设置」里实时切换
   late final RxBool showViewPoints = Pref.showViewPoints.obs;
 
@@ -453,6 +454,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       GStorage.setting.put(SettingBoxKey.showViewPoints, value);
     }
   }
+
   late final showFsScreenshotBtn = Pref.showFsScreenshotBtn;
   late final showFsLockBtn = Pref.showFsLockBtn;
   late final keyboardControl = Pref.keyboardControl;
@@ -984,6 +986,29 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
+  /// 由 [preparePlayer] 提前创建、尚未被 [_createVideoController] 接手的播放器
+  Future<Player>? _pendingPlayer;
+
+  /// 提前创建播放器（mpv 实例与视频纹理），与播放地址请求并行。
+  ///
+  /// 以前要等播放地址返回后才开始创建，这段本地初始化完全串在网络请求后面。
+  /// 创建好的播放器由 [setDataSource] 接手；页面在接手前关闭时由 [dispose] 释放。
+  void preparePlayer() {
+    if (_playerCount == 0 ||
+        _videoPlayerController != null ||
+        _pendingPlayer != null) {
+      return;
+    }
+    final future = _pendingPlayer = _initPlayer();
+    // 失败时清掉，setDataSource 会再按原流程创建一次
+    future.then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (identical(_pendingPlayer, future)) _pendingPlayer = null;
+      },
+    );
+  }
+
   late final buffer = Pref.initBuffer(_playbackSpeed.value);
   late final liveBuffer = Pref.initLiveBuffer();
 
@@ -1037,7 +1062,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     var player = _videoPlayerController;
 
     if (player == null) {
-      player = await _initPlayer();
+      final pending = _pendingPlayer;
+      _pendingPlayer = null;
+      player = await (pending ?? _initPlayer());
       if (_playerCount == 0) {
         _removeListeners();
         player.dispose();
@@ -1053,8 +1080,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         // 播放页期间改为黑色，避免切换瞬间闪白边
         WindowUtils.setVideoBackground(true);
       }
-      if (_lowPowerRefreshRate && isFullScreen.value) {
-        _scheduleRefreshRateLimit();
+      // 竖屏小窗与全屏都限制：竖屏播放（尤其开着弹幕时）若跟随 120Hz，
+      // 弹幕 Ticker 每个 vsync 都要渲染一帧，功耗约为 60Hz 时的两倍
+      if (_lowPowerRefreshRate) {
+        DisplayModeUtils.limitForPlayback();
       }
       if (isAnim && superResolutionType.value != .disable) {
         await setShader();
@@ -1368,7 +1397,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               event.startsWith("Can not open")) {
             return;
           }
-          if (!kDebugMode) {
+          // 每条报告都会追加写入日志文件并 fsync：同一错误只记一次，
+          // 每个播放器最多记 [_maxReportedErrors] 条，避免坏流/解码器反复报错时高频写盘
+          if (!kDebugMode &&
+              _reportedErrors.length < _maxReportedErrors &&
+              _reportedErrors.add(event)) {
             Utils.reportError('$event\n${player.state.playlist}');
           }
           // SmartDialog.showToast('视频加载错误, $event');
@@ -1376,6 +1409,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
     ];
   }
+
+  static const _maxReportedErrors = 10;
+  final Set<String> _reportedErrors = {};
 
   /// mediacodec_embed 只能显示 MediaCodec 硬解出的帧，硬解失败时画面会黑屏，
   /// 此时提示用户关闭该选项
@@ -1691,29 +1727,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!val) popOnExitFullScreen = false;
     isFullScreen.value = val;
     updateSubtitleStyle();
-    if (_lowPowerRefreshRate) {
-      if (val) {
-        _scheduleRefreshRateLimit();
-      } else {
-        _refreshRateTimer?.cancel();
-        _refreshRateTimer = null;
-        DisplayModeUtils.restore();
-      }
-    }
-  }
-
-  Timer? _refreshRateTimer;
-
-  /// 只在全屏时把屏幕限制为 60Hz：竖屏浏览评论/简介时保持高刷。
-  /// 等旋转动画结束后再切换显示模式，避免与旋转叠在一起引起闪烁。
-  void _scheduleRefreshRateLimit() {
-    _refreshRateTimer?.cancel();
-    _refreshRateTimer = Timer(const Duration(milliseconds: 800), () {
-      _refreshRateTimer = null;
-      if (isFullScreen.value && _videoPlayerController != null) {
-        DisplayModeUtils.limitForPlayback();
-      }
-    });
   }
 
   double screenRatio = 0.0;
@@ -2032,8 +2045,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _cancelBgVideoOff();
     _inBackground = false;
     _videoDisabledInBg = false;
-    _refreshRateTimer?.cancel();
-    _refreshRateTimer = null;
     if (_lowPowerRefreshRate) {
       DisplayModeUtils.restore();
     }
@@ -2082,6 +2093,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     _videoPlayerController?.dispose();
     _videoPlayerController = null;
+    // 提前创建、但还没被接手的播放器（如播放地址请求失败后直接退出）
+    if (_pendingPlayer case final pending?) {
+      _pendingPlayer = null;
+      pending.then<void>((player) {
+        _removeListeners();
+        player.dispose();
+      }, onError: (Object _) {});
+    }
     _videoController = null;
     _instance = null;
     videoPlayerServiceHandler?.clear();

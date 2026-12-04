@@ -887,7 +887,9 @@ class VideoDetailController extends GetxController
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
     if (plPlayerController.cacheVideoQa == null) {
-      final isWiFi = await ConnectivityUtils.isWiFi;
+      // 优先用缓存的网络类型，避免每次打开视频都先走一趟平台通道再发请求
+      final isWiFi =
+          ConnectivityUtils.cachedIsWiFi ?? await ConnectivityUtils.isWiFi;
       plPlayerController
         ..cacheVideoQa = isWiFi
             ? Pref.defaultVideoQa
