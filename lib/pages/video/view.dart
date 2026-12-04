@@ -201,7 +201,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     videoDetailController = Get.put(VideoDetailController(), tag: heroTag);
 
-    // 先发播放地址请求、并行创建播放器，再创建简介控制器（它会立即发出简介、标签等请求）：
+    // 先发播放地址请求，再创建简介控制器（它会立即发出简介、标签等请求）：
     // 起播的关键路径排在最前面，不被其他请求占用连接
     videoSourceInit();
 
@@ -261,11 +261,20 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   // 获取视频资源，初始化播放器
   void videoSourceInit() {
-    if (videoDetailController.autoPlay) {
-      // 播放器（mpv + 纹理）的创建与播放地址请求并行，而不是等地址返回后才开始
-      videoDetailController.plPlayerController.preparePlayer();
-    }
     videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
+    if (videoDetailController.autoPlay) {
+      // 播放地址还没回来时，利用等待时间提前创建播放器（mpv + 纹理）。
+      // mpv 初始化在主线程同步执行，必须放在请求发出之后，并等转场动画结束，
+      // 否则会推迟请求和页面首帧；地址先回来时由 setDataSource 正常创建，这里不再重复
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _routeSettled().then((_) {
+          if (mounted && videoDetailController.videoUrl == null) {
+            videoDetailController.plPlayerController.preparePlayer();
+          }
+        });
+      });
+    }
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;
       plPlayerController!

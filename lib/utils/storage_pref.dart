@@ -883,6 +883,10 @@ abstract final class Pref {
   static bool get lowPowerNetwork =>
       _setting.get(SettingBoxKey.lowPowerNetwork, defaultValue: true);
 
+  /// 首帧出现时提示起播各阶段耗时（排查用）
+  static bool get showStartupTime =>
+      _setting.get(SettingBoxKey.showStartupTime, defaultValue: false);
+
   static String get audioOutput {
     final String? val = _setting.get(SettingBoxKey.audioOutput);
     if (val == null || val.isEmpty || val == AudioOutput.legacyDefaultValue) {

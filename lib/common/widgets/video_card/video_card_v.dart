@@ -1,3 +1,4 @@
+import 'package:PiliPlus/utils/startup_trace.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/image/image_save.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
@@ -34,6 +35,7 @@ class VideoCardV extends StatelessWidget {
 
   /// [directFS]：长按卡片时为 true，进入视频页后直接全屏播放
   Future<void> onPushDetail({bool directFS = false}) async {
+    StartupTrace.tap();
     switch (videoItem.goto) {
       case 'bangumi':
         PageUtils.viewPgc(epId: videoItem.param!);

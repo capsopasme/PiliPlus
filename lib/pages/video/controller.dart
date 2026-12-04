@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' show min;
 import 'dart:ui';
 
+import 'package:PiliPlus/utils/startup_trace.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
@@ -371,6 +372,7 @@ class VideoDetailController extends GetxController
   @override
   void onInit() {
     super.onInit();
+    StartupTrace.begin();
     args = Get.arguments;
     videoType = args['videoType'];
     if (videoType == VideoType.pgc) {
@@ -900,7 +902,9 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
+    StartupTrace.mark('发出地址请求');
     final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    StartupTrace.mark('地址返回');
 
     if (result case Success(:final response)) {
       data = response;
@@ -1293,6 +1297,7 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
+    StartupTrace.cancel();
     if (plPlayerController.onPlayUrlExpired == refreshExpiredPlayUrl) {
       plPlayerController.onPlayUrlExpired = null;
     }
