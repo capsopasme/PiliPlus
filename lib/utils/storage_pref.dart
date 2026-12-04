@@ -910,7 +910,7 @@ abstract final class Pref {
       _video.get(VideoBoxKey.longPressSpeedDefault, defaultValue: 3.0);
 
   static bool get defaultShowComment =>
-      _setting.get(SettingBoxKey.defaultShowComment, defaultValue: false);
+      _setting.get(SettingBoxKey.defaultShowComment, defaultValue: true);
 
   static bool get enableTrending =>
       _setting.get(SettingBoxKey.enableHotKey, defaultValue: true);

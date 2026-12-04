@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
 
@@ -221,7 +222,39 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     videoSourceInit();
 
+    if (videoDetailController.directFullScreen) {
+      // 等首帧后才拿得到路由（转场动画）；全屏布局在下一帧生效
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        videoDetailController.plPlayerController.enterDirectFullScreen(
+          isVertical: videoDetailController.isVertical.value,
+          routeSettled: _routeSettled(),
+        );
+      });
+    }
+
     addObserverMobile(this);
+  }
+
+  /// 本页转场动画结束（最多等 1 秒）
+  Future<void> _routeSettled() {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.status != AnimationStatus.forward) {
+      return Future<void>.value();
+    }
+    final completer = Completer<void>();
+    void listener(AnimationStatus status) {
+      if (status != AnimationStatus.forward) {
+        animation.removeStatusListener(listener);
+        if (!completer.isCompleted) completer.complete();
+      }
+    }
+
+    animation.addStatusListener(listener);
+    return completer.future.timeout(
+      const Duration(seconds: 1),
+      onTimeout: () => animation.removeStatusListener(listener),
+    );
   }
 
   // 获取视频资源，初始化播放器
@@ -1591,6 +1624,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                     ),
                   ),
                 ),
+              ),
+            );
+          }
+          // 长按卡片直接全屏：播放器出来之前显示加载动画，免得黑屏像卡住了
+          if (videoDetailController.directFullScreen &&
+              !videoDetailController.videoState.value) {
+            return Positioned.fill(
+              child: IgnorePointer(
+                child: Center(child: Image.asset(Assets.loading)),
               ),
             );
           }

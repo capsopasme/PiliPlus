@@ -79,33 +79,43 @@ abstract final class WbiSign {
     try {
       final wbiUrls = resp.data['data']['wbi_img'];
 
-      final mixinKey = getMixinKey(
+      return getMixinKey(
         Utils.getFileName(wbiUrls['img_url'], fileExt: false) +
             Utils.getFileName(wbiUrls['sub_url'], fileExt: false),
       );
-
-      _localCache.put(LocalCacheKey.mixinKey, mixinKey);
-
-      return mixinKey;
     } catch (_) {
       return '';
     }
   }
 
+  /// 密钥每天更新一次。
+  ///
+  /// - 按「年月日」判断是否当天取过（以前只比较「几号」，跨月同一天会误用旧密钥）；
+  /// - 取到之后才记录时间：失败时不记录、不缓存失败结果，下次签名会重新获取，
+  ///   期间先用上一次的旧密钥（通常仍然有效），而不是用空密钥签名。
   static FutureOr<String> getWbiKeys() {
     final nowDate = DateTime.now();
-    if (DateTime.fromMillisecondsSinceEpoch(
-          _localCache.get(LocalCacheKey.timeStamp, defaultValue: 0) as int,
-        ).day ==
-        nowDate.day) {
-      final String? mixinKey = _localCache.get(LocalCacheKey.mixinKey);
-      if (mixinKey != null) return mixinKey;
-      return _future ??= _getWbiKeys();
-    } else {
-      return _future = _localCache
-          .put(LocalCacheKey.timeStamp, nowDate.millisecondsSinceEpoch)
-          .then((_) => _getWbiKeys());
+    final last = DateTime.fromMillisecondsSinceEpoch(
+      _localCache.get(LocalCacheKey.timeStamp, defaultValue: 0) as int,
+    );
+    final String? cached = _localCache.get(LocalCacheKey.mixinKey);
+    if (cached != null &&
+        cached.isNotEmpty &&
+        last.year == nowDate.year &&
+        last.month == nowDate.month &&
+        last.day == nowDate.day) {
+      return cached;
     }
+    return _future ??= _getWbiKeys().then((mixinKey) async {
+      _future = null;
+      if (mixinKey.isEmpty) return cached ?? '';
+      await _localCache.put(LocalCacheKey.mixinKey, mixinKey);
+      await _localCache.put(
+        LocalCacheKey.timeStamp,
+        nowDate.millisecondsSinceEpoch,
+      );
+      return mixinKey;
+    });
   }
 
   static Future<Map<String, Object>> makSign(

@@ -524,7 +524,7 @@ List<SettingsModel> get extraSettings => [
     subtitle: '在视频详情页默认切换至评论区页（仅Tab型布局）',
     leading: Icon(Icons.mode_comment_outlined),
     setKey: SettingBoxKey.defaultShowComment,
-    defaultVal: false,
+    defaultVal: true,
   ),
   const SwitchModel(
     title: '启用HTTP/2',

@@ -123,6 +123,9 @@ class VideoDetailController extends GetxController
   // 是否开始自动播放 存在多p的情况下，第二p需要为true
   final RxBool _autoPlay = Pref.autoPlayEnable.obs;
 
+  /// 是否由长按视频卡片进入（直接全屏播放）
+  bool directFullScreen = false;
+
   final videoPlayerKey = GlobalKey();
   final childKey = GlobalKey<MiniScaffoldState>();
 
@@ -387,6 +390,12 @@ class VideoDetailController extends GetxController
     heroTag = args['heroTag'];
     cover = RxString(args['cover'] ?? '');
     isVertical = RxBool(args['isVertical'] ?? false);
+
+    // 长按视频卡片进入：直接全屏播放，强制自动播放（不受「自动播放」设置影响）
+    if (args['directFS'] == true) {
+      directFullScreen = true;
+      _autoPlay.value = true;
+    }
 
     sourceType = args['sourceType'] ?? SourceType.normal;
     isFileSource = sourceType == SourceType.file;

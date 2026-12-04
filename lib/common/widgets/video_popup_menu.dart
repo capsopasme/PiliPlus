@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/image/image_save.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
@@ -29,12 +30,16 @@ class VideoPopupMenu extends StatelessWidget {
   final BaseSimpleVideoItemModel videoItem;
   final VoidCallback? onRemove;
 
+  /// 卡片的长按已改为「直接全屏播放」时，把原来长按的「保存封面」放进菜单
+  final bool showSaveCover;
+
   const VideoPopupMenu({
     super.key,
     required this.iconSize,
     required this.videoItem,
     this.onRemove,
     this.menuItemHeight = 45,
+    this.showSaveCover = false,
   });
 
   @override
@@ -313,6 +318,16 @@ class VideoPopupMenu extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (showSaveCover && videoItem.cover?.isNotEmpty == true)
+                  _VideoCustomAction(
+                    '保存封面',
+                    const Icon(MdiIcons.imageOutline, size: 16),
+                    () => imageSaveDialog(
+                      title: videoItem.title,
+                      cover: videoItem.cover,
+                      bvid: videoItem.bvid,
+                    ),
+                  ),
                 _VideoCustomAction(
                   "${MineController.anonymity.value ? '退出' : '进入'}无痕模式",
                   MineController.anonymity.value

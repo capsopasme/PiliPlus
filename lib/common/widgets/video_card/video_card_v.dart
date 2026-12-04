@@ -32,7 +32,8 @@ class VideoCardV extends StatelessWidget {
     this.onRemove,
   });
 
-  Future<void> onPushDetail() async {
+  /// [directFS]：长按卡片时为 true，进入视频页后直接全屏播放
+  Future<void> onPushDetail({bool directFS = false}) async {
     switch (videoItem.goto) {
       case 'bangumi':
         PageUtils.viewPgc(epId: videoItem.param!);
@@ -64,6 +65,7 @@ class VideoCardV extends StatelessWidget {
             title: videoItem.title,
             isVertical: isVertical,
             dimension: dimension,
+            extraArguments: directFS ? const {'directFS': true} : null,
           );
         }
         break;
@@ -125,11 +127,17 @@ class VideoCardV extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    void onLongPress() => imageSaveDialog(
+    void onSaveCover() => imageSaveDialog(
       title: videoItem.title,
       cover: videoItem.cover,
       bvid: videoItem.bvid,
     );
+    // 普通视频：长按直接全屏播放（保存封面移到右下角 ⋮ 菜单）；
+    // 番剧、动态等其他卡片保持长按保存封面
+    final isVideo = videoItem.goto == 'av';
+    final VoidCallback onLongPress = isVideo
+        ? () => onPushDetail(directFS: true)
+        : onSaveCover;
     final theme = Theme.of(context);
     return DecoratedBox(
       decoration: decoration(theme.colorScheme),
@@ -138,7 +146,7 @@ class VideoCardV extends StatelessWidget {
         child: InkWell(
           onTap: onPushDetail,
           onLongPress: onLongPress,
-          onSecondaryTap: PlatformUtils.isMobile ? null : onLongPress,
+          onSecondaryTap: PlatformUtils.isMobile ? null : onSaveCover,
           borderRadius: _borderRadius,
           child: Column(
             crossAxisAlignment: .start,
@@ -247,6 +255,7 @@ class VideoCardV extends StatelessWidget {
                         iconSize: 13,
                         videoItem: videoItem,
                         onRemove: onRemove,
+                        showSaveCover: true,
                       ),
                     )
                   else

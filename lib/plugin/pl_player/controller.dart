@@ -1299,6 +1299,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
+          // 暂停状态下（如暂停后拖动进度条）也会有缓冲事件：上面取消了
+          // 暂停时启动的「延迟关闭屏幕常亮」计时器，这里要重新启动，
+          // 否则暂停后屏幕会一直常亮不熄
+          if (!playerStatus.isPlaying) _startWakeLockTimer();
         }
       }),
       if (kDebugMode)
@@ -1682,6 +1686,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _setFullScreen(bool val) {
+    // 以任何方式退出全屏（转回竖屏、点退出全屏按钮、播完自动退出）后，
+    // 页面就成了普通的视频页，之后的返回键不再直接关闭页面
+    if (!val) popOnExitFullScreen = false;
     isFullScreen.value = val;
     updateSubtitleStyle();
     if (_lowPowerRefreshRate) {
@@ -1743,6 +1750,43 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           return landscapeRightMode();
         }
       }
+    }
+  }
+
+  /// 由「长按视频卡片」直接进入的全屏：在全屏里按返回（返回键或左上角返回）
+  /// 直接关闭视频页回到上一页，而不是退回竖屏视频页
+  bool popOnExitFullScreen = false;
+
+  /// 长按视频卡片直接全屏播放（仅移动端）。
+  ///
+  /// 页面一出来就切到全屏布局（黑底），这样转场动画里看到的就是黑底而不是
+  /// 竖屏视频页；等 [routeSettled]（转场动画结束）后再旋转屏幕，避免旋转和
+  /// 转场叠在一起卡顿。方向先按卡片带的横竖信息转，拿到播放地址后如果
+  /// 实际方向不同，视频页会再自动纠正一次。
+  Future<void> enterDirectFullScreen({
+    required bool isVertical,
+    Future<void>? routeSettled,
+  }) async {
+    if (isDesktopPip || isFullScreen.value || _fsProcessing) return;
+    if (!PlatformUtils.isMobile) {
+      await triggerFullScreen(status: true);
+      popOnExitFullScreen = isFullScreen.value;
+      return;
+    }
+    _fsProcessing = true;
+    isManualFS = true;
+    _isVertical = isVertical;
+    try {
+      _setFullScreen(true);
+      popOnExitFullScreen = true;
+      hideSystemBar();
+      if (routeSettled != null) await routeSettled;
+      // 等全屏布局真正画到屏幕上（两帧：构建 + 上屏）再旋转
+      await _waitFrames(2);
+      if (!isFullScreen.value) return;
+      await changeOrientation(isVertical: _isVertical);
+    } finally {
+      _fsProcessing = false;
     }
   }
 
@@ -2173,6 +2217,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   void onPopInvokedWithResult(bool didPop, Object? result) {
     if (didPop) {
+      popOnExitFullScreen = false;
       if (playerStatus.isPlaying) {
         pause();
       }
@@ -2198,10 +2243,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return;
     }
     if (isFullScreen.value) {
+      if (popOnExitFullScreen) {
+        _exitFullScreenAndPop();
+        return;
+      }
       triggerFullScreen(status: false);
       return;
     }
     Get.back();
+  }
+
+  /// 先转回竖屏再关闭页面：直接在横屏下关闭的话，上一页（首页）
+  /// 会先以横屏布局出现一下
+  Future<void> _exitFullScreenAndPop() async {
+    if (_fsProcessing) return;
+    await triggerFullScreen(status: false);
+    if (!isFullScreen.value) Get.back();
   }
 }
 

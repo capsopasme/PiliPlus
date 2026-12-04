@@ -22,17 +22,30 @@ class VideoCardH extends StatelessWidget {
     this.onTap,
     this.onViewLater,
     this.onRemove,
+    this.longPressFullScreen = false,
   });
   final HorizontalVideoModel videoItem;
   final VoidCallback? onTap;
   final ValueChanged<int>? onViewLater;
   final VoidCallback? onRemove;
 
-  void onLongPress() => imageSaveDialog(
+  /// 长按直接全屏播放（首页热门/分区用；其他列表仍是长按保存封面，
+  /// 开启时保存封面移到右下角 ⋮ 菜单）
+  final bool longPressFullScreen;
+
+  void onSaveCover() => imageSaveDialog(
     bvid: videoItem.bvid,
     title: videoItem.title,
     cover: videoItem.cover,
   );
+
+  void onLongPress() {
+    if (longPressFullScreen) {
+      pushVideoH(videoItem, directFS: true);
+    } else {
+      onSaveCover();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +57,7 @@ class VideoCardH extends StatelessWidget {
         children: [
           InkWell(
             onLongPress: onLongPress,
-            onSecondaryTap: PlatformUtils.isMobile ? null : onLongPress,
+            onSecondaryTap: PlatformUtils.isMobile ? null : onSaveCover,
             onTap: onTap ?? () => pushVideoH(videoItem),
             child: Padding(
               padding: const .symmetric(
@@ -132,6 +145,7 @@ class VideoCardH extends StatelessWidget {
               iconSize: 17,
               videoItem: videoItem,
               onRemove: onRemove,
+              showSaveCover: longPressFullScreen,
             ),
           ),
         ],
@@ -216,7 +230,11 @@ class VideoCardH extends StatelessWidget {
   }
 }
 
-Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
+/// [directFS]：进入视频页后直接全屏播放（只对普通视频生效）
+Future<void> pushVideoH(
+  HorizontalVideoModel videoItem, {
+  bool directFS = false,
+}) async {
   if (videoItem.isPugv ?? false) {
     PageUtils.viewPugv(seasonId: videoItem.seasonId);
     return;
@@ -253,6 +271,7 @@ Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
       cover: videoItem.cover,
       title: videoItem.title,
       dimension: dimension,
+      extraArguments: directFS ? const {'directFS': true} : null,
     );
   }
 }
