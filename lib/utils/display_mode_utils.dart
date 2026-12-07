@@ -7,6 +7,7 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 /// 退出播放页后恢复为用户在「屏幕帧率设置」中选择的模式（未设置则为系统自动）。
 abstract final class DisplayModeUtils {
   static bool _limited = false;
+  static bool get isLimited => _limited;
 
   static Future<void> limitForPlayback({double targetRefreshRate = 60}) async {
     if (_limited) return;

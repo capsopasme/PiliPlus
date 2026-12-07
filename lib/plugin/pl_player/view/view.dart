@@ -453,15 +453,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ),
 
       /// 时间进度
-      BottomControlType.time => Obx(
-        () => _VideoTime(
-          position: DurationUtils.formatDuration(
-            plPlayerController.position.value,
-          ),
-          duration: DurationUtils.formatDuration(
-            plPlayerController.duration.value,
-          ),
-        ),
+      BottomControlType.time => _ControlsVideoTime(
+        controller: plPlayerController,
       ),
 
       /// 高能进度条
@@ -1721,82 +1714,78 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             child: Obx(
               () {
                 final showControls = plPlayerController.showControls.value;
-                final bool offstage;
                 switch (plPlayerController.progressType) {
                   case .alwaysShow:
-                    offstage = showControls;
+                    if (showControls) return const SizedBox.shrink();
                   case .alwaysHide:
-                    if (!plPlayerController.isSeeking.value) {
+                    if (showControls || !plPlayerController.isSeeking.value) {
                       return const SizedBox.shrink();
                     }
-                    offstage = showControls;
                   case .onlyShowFullScreen:
-                    offstage =
-                        showControls ||
-                        (!isFullScreen && !plPlayerController.isSeeking.value);
+                    if (showControls ||
+                        (!isFullScreen &&
+                            !plPlayerController.isSeeking.value)) {
+                      return const SizedBox.shrink();
+                    }
                   case .onlyHideFullScreen:
-                    offstage =
-                        showControls ||
-                        (isFullScreen && !plPlayerController.isSeeking.value);
+                    if (showControls ||
+                        (isFullScreen && !plPlayerController.isSeeking.value)) {
+                      return const SizedBox.shrink();
+                    }
                 }
-                return Offstage(
-                  offstage: offstage,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.bottomCenter,
-                    children: [
-                      Obx(
-                        () => ProgressBar(
-                          progress: plPlayerController.progress,
-                          buffered: plPlayerController.buffered.value,
-                          total: plPlayerController.duration.value,
-                          progressBarColor: primary,
-                          baseBarColor: const Color(0x33FFFFFF),
-                          bufferedBarColor: bufferedBarColor,
-                          thumbColor: primary,
-                          thumbGlowColor: thumbGlowColor,
-                          barHeight: 3.5,
-                          thumbRadius: 2.5,
+                return Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    Obx(
+                      () => ProgressBar(
+                        progress: plPlayerController.progress,
+                        buffered: plPlayerController.buffered.value,
+                        total: plPlayerController.duration.value,
+                        progressBarColor: primary,
+                        baseBarColor: const Color(0x33FFFFFF),
+                        bufferedBarColor: bufferedBarColor,
+                        thumbColor: primary,
+                        thumbGlowColor: thumbGlowColor,
+                        barHeight: 3.5,
+                        thumbRadius: 2.5,
+                      ),
+                    ),
+                    if (plPlayerController.enableBlock &&
+                        videoDetailController.segmentProgressList.isNotEmpty)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0.75,
+                        child: SegmentProgressBar(
+                          segments: videoDetailController.segmentProgressList,
                         ),
                       ),
-                      if (plPlayerController.enableBlock &&
-                          videoDetailController.segmentProgressList.isNotEmpty)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0.75,
-                          child: SegmentProgressBar(
-                            segments: videoDetailController.segmentProgressList,
-                          ),
-                        ),
-                      if (plPlayerController.showViewPoints.value &&
-                          videoDetailController.viewPointList.isNotEmpty &&
-                          videoDetailController.showVP.value)
-                        Padding(
-                          padding: const .only(bottom: 4.25),
-                          child: ViewPointSegmentProgressBar(
-                            segments: videoDetailController.viewPointList,
-                            onSeek: PlatformUtils.isMobile
-                                ? (position) {
-                                    if (!plPlayerController
-                                        .controlsLock
-                                        .value) {
-                                      plPlayerController.seekTo(
-                                        position,
-                                        isSeek: false,
-                                      );
-                                    }
+                    if (plPlayerController.showViewPoints.value &&
+                        videoDetailController.viewPointList.isNotEmpty &&
+                        videoDetailController.showVP.value)
+                      Padding(
+                        padding: const .only(bottom: 4.25),
+                        child: ViewPointSegmentProgressBar(
+                          segments: videoDetailController.viewPointList,
+                          onSeek: PlatformUtils.isMobile
+                              ? (position) {
+                                  if (!plPlayerController.controlsLock.value) {
+                                    plPlayerController.seekTo(
+                                      position,
+                                      isSeek: false,
+                                    );
                                   }
-                                : null,
-                          ),
+                                }
+                              : null,
                         ),
-                      if (plPlayerController.showDmChart &&
-                          videoDetailController.showDmTrendChart.value)
-                        if (videoDetailController.dmTrend.value?.dataOrNull
-                            case final list?)
-                          buildDmChart(primary, list, videoDetailController),
-                    ],
-                  ),
+                      ),
+                    if (plPlayerController.showDmChart &&
+                        videoDetailController.showDmTrendChart.value)
+                      if (videoDetailController.dmTrend.value?.dataOrNull
+                          case final list?)
+                        buildDmChart(primary, list, videoDetailController),
+                  ],
                 );
               },
             ),
@@ -2430,5 +2419,48 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         ),
       ),
     );
+  }
+}
+
+class _ControlsVideoTime extends StatefulWidget {
+  const _ControlsVideoTime({required this.controller});
+
+  final PlPlayerController controller;
+
+  @override
+  State<_ControlsVideoTime> createState() => _ControlsVideoTimeState();
+}
+
+class _ControlsVideoTimeState extends State<_ControlsVideoTime> {
+  String? _lastPosition;
+  String? _lastDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final active =
+          widget.controller.showControls.value &&
+          !widget.controller.controlsLock.value;
+      if (!active) {
+        if (_lastPosition == null || _lastDuration == null) {
+          return const SizedBox.shrink();
+        }
+        return _VideoTime(
+          position: _lastPosition!,
+          duration: _lastDuration!,
+        );
+      }
+      return Obx(() {
+        final position = DurationUtils.formatDuration(
+          widget.controller.position.value,
+        );
+        final duration = DurationUtils.formatDuration(
+          widget.controller.duration.value,
+        );
+        _lastPosition = position;
+        _lastDuration = duration;
+        return _VideoTime(position: position, duration: duration);
+      });
+    });
   }
 }

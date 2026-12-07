@@ -103,15 +103,19 @@ mixin TimeBatteryMixin<T extends StatefulWidget> on State<T> {
   void startClock() {
     if (!_showCurrTime) return;
     if (_clock == null) {
-      now.value = _format.format(DateTime.now());
-      _clock ??= Timer.periodic(const Duration(seconds: 1), (Timer t) {
-        if (!mounted) {
-          stopClock();
-          return;
-        }
-        now.value = _format.format(DateTime.now());
-      });
+      _updateClockAndScheduleNext();
     }
+  }
+
+  void _updateClockAndScheduleNext() {
+    final dt = DateTime.now();
+    now.value = _format.format(dt);
+    final msUntilNextMinute = 60000 - (dt.second * 1000 + dt.millisecond) + 20;
+    _clock = Timer(Duration(milliseconds: msUntilNextMinute), () {
+      _clock = null;
+      if (!mounted || !_showCurrTime) return;
+      _updateClockAndScheduleNext();
+    });
   }
 
   void stopClock() {

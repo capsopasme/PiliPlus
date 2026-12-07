@@ -14,7 +14,6 @@ import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
-import 'package:archive/archive.dart';
 import 'package:brotli/brotli.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
@@ -23,7 +22,6 @@ import 'package:dio_http2_adapter/dio_http2_adapter.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
 
 class Request {
-  static const _gzipDecoder = GZipDecoder();
   static const _brotliDecoder = BrotliDecoder();
 
   static final Request _instance = Request._internal();
@@ -344,7 +342,7 @@ class Request {
     List<int> responseBytes,
     Map<String, List<String>> headers,
   ) => switch (headers['content-encoding']?.firstOrNull) {
-    'gzip' => _gzipDecoder.decodeBytes(responseBytes),
+    'gzip' => responseBytes.isEmpty ? responseBytes : gzip.decode(responseBytes),
     'br' => _brotliDecoder.convert(responseBytes),
     _ => responseBytes,
   };

@@ -725,9 +725,8 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     required double widthProportion,
     required Color color,
   }) {
-    final baseBarPaint = Paint()
+    final barPaint = _barPaint
       ..color = color
-      ..strokeCap = StrokeCap.round
       ..strokeWidth = _barHeight;
     final capRadius = _barHeight / 2;
     final adjustedWidth = availableSize.width - barHeight;
@@ -735,11 +734,13 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     final dy = availableSize.height / 2;
     final startPoint = Offset(capRadius, dy);
     final endPoint = Offset(dx, dy);
-    canvas.drawLine(startPoint, endPoint, baseBarPaint);
+    canvas.drawLine(startPoint, endPoint, barPaint);
   }
 
+  final Paint _barPaint = Paint()..strokeCap = StrokeCap.round;
+  final Paint _thumbPaint = Paint();
+
   void _drawThumb(Canvas canvas, Size localSize) {
-    final thumbPaint = Paint()..color = thumbColor;
     final barCapRadius = _barHeight / 2;
     final availableWidth = localSize.width - _barHeight;
     var thumbDx = _thumbValue * availableWidth + barCapRadius;
@@ -748,10 +749,13 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     }
     final center = Offset(thumbDx, localSize.height / 2);
     if (_userIsDraggingThumb && _paintThumbGlow) {
-      final thumbGlowPaint = Paint()..color = thumbGlowColor;
-      canvas.drawCircle(center, thumbGlowRadius, thumbGlowPaint);
+      canvas.drawCircle(
+        center,
+        thumbGlowRadius,
+        _thumbPaint..color = thumbGlowColor,
+      );
     }
-    canvas.drawCircle(center, thumbRadius, thumbPaint);
+    canvas.drawCircle(center, thumbRadius, _thumbPaint..color = thumbColor);
   }
 
   double _proportionOfTotal(int duration) {

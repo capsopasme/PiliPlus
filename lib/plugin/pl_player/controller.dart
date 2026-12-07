@@ -481,6 +481,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       Platform.isAndroid && hwdec != null && Pref.lowPowerVo;
   late final bool _lowPowerRefreshRate =
       Platform.isAndroid && Pref.lowPowerRefreshRate;
+
+  void restoreRefreshRate() {
+    if (_lowPowerRefreshRate) {
+      _refreshRateLimitPending = false;
+      DisplayModeUtils.restore();
+    }
+  }
   late final int _heartBeatInterval =
       Platform.isAndroid && Pref.lowPowerNetwork ? 30 : 5;
   AppLifecycleListener? _lifecycleListener;
@@ -1326,6 +1333,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.playing.listen((bool playing) {
         if (playing) {
           playerStatus = .playing;
+          if (_lowPowerRefreshRate && !DisplayModeUtils.isLimited) {
+            _refreshRateLimitPending = true;
+          }
           _stopWakeLockTimer();
           _updatePlaybackState();
           WakelockPlus.enable();

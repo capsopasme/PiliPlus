@@ -1,3 +1,4 @@
+import 'dart:async' show StreamSubscription;
 import 'dart:convert';
 
 import 'package:PiliPlus/grpc/bilibili/community/service/dm/v1.pb.dart';
@@ -42,6 +43,7 @@ class _PlDanmakuState extends State<PlDanmaku> {
   late final PlDanmakuController _plDanmakuController;
   DanmakuController<DanmakuExtra>? _controller;
   int latestAddedPosition = -1;
+  late final StreamSubscription<bool> _enableDmSub;
 
   @override
   void initState() {
@@ -60,6 +62,17 @@ class _PlDanmakuState extends State<PlDanmaku> {
         );
       }
     }
+    _enableDmSub = playerController.enableShowDanmaku.listen((enable) {
+      if (enable) {
+        if (playerController.playerStatus.isPlaying) {
+          _controller?.resume();
+        }
+      } else if (playerController.danmakuOpacity.value == 0) {
+        _controller
+          ?..pause()
+          ..clear();
+      }
+    });
     playerController
       ..addStatusLister(playerListener)
       ..addPositionListener(videoPositionListen);
@@ -83,7 +96,9 @@ class _PlDanmakuState extends State<PlDanmaku> {
   void playerListener(PlayerStatus status) {
     if (_controller case final controller?) {
       if (status.isPlaying) {
-        controller.resume();
+        if (playerController.enableShowDanmaku.value) {
+          controller.resume();
+        }
       } else {
         controller.pause();
       }
@@ -161,6 +176,7 @@ class _PlDanmakuState extends State<PlDanmaku> {
 
   @override
   void dispose() {
+    _enableDmSub.cancel();
     playerController
       ..removePositionListener(videoPositionListen)
       ..removeStatusLister(playerListener);
@@ -181,9 +197,19 @@ class _PlDanmakuState extends State<PlDanmaku> {
             ? playerController.danmakuOpacity.value
             : 0,
         duration: const Duration(milliseconds: 100),
+        onEnd: () {
+          if (!playerController.enableShowDanmaku.value) {
+            _controller
+              ?..pause()
+              ..clear();
+          }
+        },
         child: DanmakuScreen<DanmakuExtra>(
           createdController: (e) {
             playerController.danmakuController = _controller = e;
+            if (!playerController.enableShowDanmaku.value) {
+              e.pause();
+            }
           },
           option: option,
           size: widget.size,

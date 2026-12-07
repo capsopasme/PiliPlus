@@ -416,6 +416,7 @@ class _RenderVideoTime extends RenderBox {
     if (paragraph.maxIntrinsicWidth != _cache?.maxIntrinsicWidth) {
       markNeedsLayout();
     } else {
+      markNeedsPaint();
       markNeedsSemanticsUpdate();
     }
     _cache?.dispose();
@@ -424,12 +425,16 @@ class _RenderVideoTime extends RenderBox {
 
   String _position;
   set position(String value) {
+    if (_position == value) return;
     _position = value;
+    _posCache?.dispose();
+    _posCache = null;
     markNeedsPaint();
     markNeedsSemanticsUpdate();
   }
 
   ui.Paragraph? _cache;
+  ui.Paragraph? _posCache;
 
   static ui.Paragraph _buildParagraph(Color color, String time) {
     final builder =
@@ -478,7 +483,7 @@ class _RenderVideoTime extends RenderBox {
 
   @override
   void paint(PaintingContext context, ui.Offset offset) {
-    final para = _buildParagraph(Colors.white, _position);
+    final para = _posCache ??= _buildParagraph(Colors.white, _position);
     context.canvas
       ..drawParagraph(
         para,
@@ -488,13 +493,14 @@ class _RenderVideoTime extends RenderBox {
         ),
       )
       ..drawParagraph(_cache!, Offset(offset.dx, offset.dy + para.height));
-    para.dispose();
   }
 
   @override
   void dispose() {
     _cache?.dispose();
     _cache = null;
+    _posCache?.dispose();
+    _posCache = null;
     super.dispose();
   }
 

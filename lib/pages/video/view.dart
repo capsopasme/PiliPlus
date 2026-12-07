@@ -497,7 +497,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       plPlayerController!
         ..removeStatusLister(playerListener)
         ..removePositionListener(positionListener)
-        ..pause();
+        ..pause()
+        ..restoreRefreshRate();
     }
   }
 

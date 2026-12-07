@@ -1,3 +1,4 @@
+import 'dart:async' show StreamSubscription;
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
@@ -127,15 +128,17 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     _liveRoomController.startLiveTimer();
     if (plPlayerController.playerStatus.isPlaying &&
         plPlayerController.cid == null) {
-      _liveRoomController
-        ..danmakuController?.resume()
-        ..startLiveMsg();
+      if (plPlayerController.enableShowLiveDanmaku.value) {
+        _liveRoomController.danmakuController?.resume();
+      }
+      _liveRoomController.startLiveMsg();
     } else {
       final shouldPlay = _liveRoomController.isPlaying ?? false;
       if (shouldPlay) {
-        _liveRoomController
-          ..danmakuController?.resume()
-          ..startLiveMsg();
+        if (plPlayerController.enableShowLiveDanmaku.value) {
+          _liveRoomController.danmakuController?.resume();
+        }
+        _liveRoomController.startLiveMsg();
       }
       await _liveRoomController.playerInit(autoplay: shouldPlay);
     }
@@ -147,7 +150,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   @override
   void didPushNext() {
     removeObserverMobile(this);
-    plPlayerController.removeStatusLister(playerListener);
+    plPlayerController
+      ..removeStatusLister(playerListener)
+      ..restoreRefreshRate();
     _liveRoomController
       ..danmakuController?.clear()
       ..cancelLiveTimer()
@@ -158,8 +163,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   void playerListener(PlayerStatus status) {
     if (status.isPlaying) {
+      if (plPlayerController.enableShowLiveDanmaku.value) {
+        _liveRoomController.danmakuController?.resume();
+      }
       _liveRoomController
-        ..danmakuController?.resume()
         ..startLiveTimer()
         ..startLiveMsg();
     } else {
@@ -1053,6 +1060,23 @@ class LiveDanmaku extends StatefulWidget {
 
 class _LiveDanmakuState extends State<LiveDanmaku> {
   PlPlayerController get plPlayerController => widget.plPlayerController;
+  late final StreamSubscription<bool> _enableDmSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _enableDmSub = plPlayerController.enableShowLiveDanmaku.listen((enable) {
+      if (enable) {
+        if (plPlayerController.playerStatus.isPlaying) {
+          plPlayerController.danmakuController?.resume();
+        }
+      } else if (plPlayerController.danmakuOpacity.value == 0) {
+        plPlayerController.danmakuController
+          ?..pause()
+          ..clear();
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(LiveDanmaku oldWidget) {
@@ -1066,6 +1090,12 @@ class _LiveDanmakuState extends State<LiveDanmaku> {
   }
 
   @override
+  void dispose() {
+    _enableDmSub.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final option = DanmakuOptions.get(notFullscreen: widget.notFullscreen);
     return Obx(
@@ -1074,10 +1104,20 @@ class _LiveDanmakuState extends State<LiveDanmaku> {
             ? plPlayerController.danmakuOpacity.value
             : 0,
         duration: const Duration(milliseconds: 100),
+        onEnd: () {
+          if (!plPlayerController.enableShowLiveDanmaku.value) {
+            plPlayerController.danmakuController
+              ?..pause()
+              ..clear();
+          }
+        },
         child: DanmakuScreen<DanmakuExtra>(
           createdController: (e) {
             widget.liveRoomController.danmakuController =
                 plPlayerController.danmakuController = e;
+            if (!plPlayerController.enableShowLiveDanmaku.value) {
+              e.pause();
+            }
           },
           option: option,
           size: widget.size,

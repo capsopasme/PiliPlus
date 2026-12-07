@@ -31,6 +31,12 @@ abstract final class ConnectivityUtils {
     return _cachedIsWiFi;
   }
 
+  static void warmup() {
+    if (PlatformUtils.isMobile && _sub == null) {
+      isWiFi.ignore();
+    }
+  }
+
   static Future<bool> get isWiFi async {
     try {
       final result = _isWiFi(await Connectivity().checkConnectivity());

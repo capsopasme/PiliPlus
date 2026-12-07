@@ -625,16 +625,19 @@ class LiveRoomController extends GetxController {
                   ? UinfoMedal.lightMedal(user['medal'])
                   : null,
             ),
-            DanmakuContentItem(
-              msg,
-              color: DanmakuOptions.blockColorful
-                  ? Colors.white
-                  : DmUtils.decimalToColor(extra['color']),
-              type: DmUtils.getPosition(extra['mode']),
-              // extra['send_from_me'] is invalid
-              selfSend: isLogin && uid == mid,
-              extra: liveExtra,
-            ),
+            plPlayerController.showDanmaku &&
+                    plPlayerController.enableShowLiveDanmaku.value
+                ? DanmakuContentItem(
+                    msg,
+                    color: DanmakuOptions.blockColorful
+                        ? Colors.white
+                        : DmUtils.decimalToColor(extra['color']),
+                    type: DmUtils.getPosition(extra['mode']),
+                    // extra['send_from_me'] is invalid
+                    selfSend: isLogin && uid == mid,
+                    extra: liveExtra,
+                  )
+                : null,
           );
           break;
         case 'SUPER_CHAT_MESSAGE' when showSuperChat:
