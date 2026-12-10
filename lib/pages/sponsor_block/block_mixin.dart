@@ -247,7 +247,8 @@ mixin BlockMixin on GetxController {
     if (autoPlay && Pref.blockToast) {
       _showBlockToast('已跳过${item.segmentType.shortTitle}片段');
     }
-    if (isBlock && Pref.blockTrack) {
+    // 离线播放不联网（片段来自缓存时保存的数据）
+    if (isBlock && Pref.blockTrack && !isFileSource) {
       SponsorBlock.viewedVideoSponsorTime(item.uuid);
     }
   }

@@ -10,22 +10,20 @@ import 'package:PiliPlus/common/widgets/progress_bar/video_progress_indicator.da
 import 'package:PiliPlus/common/widgets/select_mask.dart';
 import 'package:PiliPlus/models/common/badge_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
-import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_quality.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/pages/download/downloading/view.dart';
+import 'package:PiliPlus/pages/download/queue/offline_queue_widgets.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
+import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
-import 'package:PiliPlus/utils/page_utils.dart';
-import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as path;
 
 class DetailItem extends StatelessWidget {
   const DetailItem({
@@ -40,6 +38,7 @@ class DetailItem extends StatelessWidget {
     required this.controller,
     this.checked,
     this.onSelect,
+    this.queueContext,
   });
 
   final BiliDownloadEntryInfo entry;
@@ -52,6 +51,9 @@ class DetailItem extends StatelessWidget {
   final MultiSelectBase controller;
   final bool? checked;
   final ValueChanged<BiliDownloadEntryInfo>? onSelect;
+
+  /// 点开播放时作为播放队列的列表（所在页面显示的视频），为空时用全部缓存
+  final ValueGetter<List<BiliDownloadEntryInfo>>? queueContext;
 
   void showSegmentsDetail(BuildContext context) => showDialog(
     context: context,
@@ -99,6 +101,28 @@ class DetailItem extends StatelessWidget {
                   },
                   child: const Text('删除', style: TextStyle(fontSize: 14)),
                 ),
+                if (entry.isCompleted) ...[
+                  DialogOption(
+                    onPressed: () {
+                      Get.back();
+                      playNextInOfflineQueue([entry]);
+                    },
+                    child: const Text(
+                      '下一个播放',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                  ),
+                  DialogOption(
+                    onPressed: () {
+                      Get.back();
+                      addToOfflineQueue([entry]);
+                    },
+                    child: const Text(
+                      '加入播放队列',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                  ),
+                ],
                 DialogOption(
                   onPressed: () async {
                     Get.back();
@@ -153,18 +177,8 @@ class DetailItem extends StatelessWidget {
             return;
           }
           if (entry.isCompleted) {
-            await PageUtils.toVideoPage(
-              aid: entry.avid,
-              cid: cid!,
-              cover: entry.cover,
-              title: entry.showTitle,
-              isVertical: entry.pageData?.isVertical ?? false,
-              extraArguments: {
-                'sourceType': SourceType.file,
-                'entry': entry,
-                'dirPath': entry.entryDirPath,
-              },
-            );
+            OfflineQueue.instance.prepareFor(entry, queueContext?.call());
+            await openOfflinePlayer(entry);
             if (context.mounted) {
               Timer(const Duration(milliseconds: 400), () {
                 if (context.mounted) {
@@ -204,9 +218,6 @@ class DetailItem extends StatelessWidget {
                     aspectRatio: Style.aspectRatio,
                     child: LayoutBuilder(
                       builder: (context, constraints) {
-                        final cover = File(
-                          path.join(entry.entryDirPath, PathUtils.coverName),
-                        );
                         final maxWidth = constraints.maxWidth;
                         final maxHeight = constraints.maxHeight;
                         int? cacheWidth, cacheHeight;
@@ -215,11 +226,11 @@ class DetailItem extends StatelessWidget {
                         } else {
                           cacheHeight = maxHeight.cacheSize(context);
                         }
-                        return cover.existsSync()
+                        return entry.hasLocalCover
                             ? ClipRRect(
                                 borderRadius: Style.mdRadius,
                                 child: Image.file(
-                                  cover,
+                                  File(entry.coverPath),
                                   width: maxWidth,
                                   height: maxHeight,
                                   fit: BoxFit.cover,

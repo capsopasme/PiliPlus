@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/models_new/download/download_info.dart';
@@ -10,6 +12,7 @@ import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:get/route_manager.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as path;
 
 int downloadEntrySort(BiliDownloadEntryInfo a, BiliDownloadEntryInfo b) {
   return a.sortKey.compareTo(b.sortKey);
@@ -54,6 +57,16 @@ class BiliDownloadEntryInfo with MultiSelectData {
   late DownloadStatus status = .wait;
 
   int get cid => source?.cid ?? pageData!.cid;
+
+  String get coverPath => path.join(entryDirPath, PathUtils.coverName);
+
+  bool? _hasLocalCover;
+
+  /// 本地封面是否存在。列表每次构建 item、每次切歌更新通知栏都要用到，
+  /// 原来每次都同步 stat 一次（主线程 IO），这里每个条目只查一次
+  bool get hasLocalCover => _hasLocalCover ??= File(coverPath).existsSync();
+
+  void markLocalCover() => _hasLocalCover = true;
 
   String get pageId => seasonId ?? avid.toString();
 

@@ -198,6 +198,11 @@ class _DownloadPagePageState extends State<DownloadPagePage>
                             checked: page.checked,
                             onSelect: (_) => onSelect(page),
                             controller: this,
+                            queueContext: () => [
+                              for (final page in _pages)
+                                ...page.entries.toList()
+                                  ..sort(downloadEntrySort),
+                            ].where((e) => e.isCompleted).toList(),
                           );
                         }
                         return PageInfoItem(

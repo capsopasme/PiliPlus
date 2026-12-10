@@ -51,7 +51,7 @@ List<SettingsModel> get videoSettings => [
     ),
     const SwitchModel(
       title: '播放时屏幕 60Hz',
-      subtitle: '播放页内（竖屏与全屏）将屏幕刷新率限制为 60Hz（弹幕动画随之降为 60 帧），退出播放页后恢复',
+      subtitle: '全屏播放时将屏幕刷新率限制为 60Hz（弹幕动画随之降为 60 帧），退出全屏后恢复',
       leading: Icon(Icons.autofps_select_outlined),
       setKey: SettingBoxKey.lowPowerRefreshRate,
       defaultVal: true,
@@ -61,8 +61,9 @@ List<SettingsModel> get videoSettings => [
       subtitle:
           '在线：缓冲时长不少于 120 秒（缓冲大小不少于 128MB），剩余 1/4 时再继续下载，让网络长时间休眠，'
           '播放进度上报由每 5 秒改为每 30 秒，会多预载一些流量；'
-          '离线缓存：一次读入约 120 秒再休眠（原为持续小块读盘），且不定时上报进度。'
-          '暂停、播完、退出时仍立即上报',
+          '暂停、播完、退出时仍立即上报；'
+          '离线缓存：一次读入约 120 秒再休眠（原为持续小块读盘），听歌模式整首一次读入。'
+          '离线播放始终不联网（不上报进度与历史）',
       leading: Icon(Icons.cloud),
       setKey: SettingBoxKey.lowPowerNetwork,
       defaultVal: true,

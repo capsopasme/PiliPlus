@@ -448,8 +448,9 @@ class DownloadService extends GetxService {
     required BiliDownloadEntryInfo entry,
   }) async {
     try {
-      final filePath = path.join(entry.entryDirPath, PathUtils.coverName);
+      final filePath = entry.coverPath;
       if (File(filePath).existsSync()) {
+        entry.markLocalCover();
         return true;
       }
       final file = (await CacheManager.manager.getFileFromCache(
@@ -460,6 +461,7 @@ class DownloadService extends GetxService {
       } else {
         await Request.dio.download(entry.cover, filePath);
       }
+      entry.markLocalCover();
       return true;
     } catch (_) {
       return false;

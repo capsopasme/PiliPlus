@@ -31,6 +31,8 @@ import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart'
     as live_bottom;
 import 'package:PiliPlus/pages/video/controller.dart';
+import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
+import 'package:PiliPlus/pages/video/introduction/local/view.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
@@ -47,6 +49,7 @@ import 'package:PiliPlus/plugin/pl_player/widgets/backward_seek.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/bottom_control.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/common_btn.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/forward_seek.dart';
+import 'package:PiliPlus/plugin/pl_player/widgets/frame_step_btn.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/mpv_convert_webp.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/play_pause_btn.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
@@ -60,6 +63,7 @@ import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -338,7 +342,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Keep playing in the PiP window.
     if (Platform.isIOS && IOSPipHelper.isActive) return;
-    if (!plPlayerController.continuePlayInBackground.value) {
+    // 听视频（含离线听歌模式）本来就是为后台收听，不受「后台暂停」影响
+    if (!plPlayerController.continuePlayInBackground.value &&
+        !plPlayerController.onlyPlayAudio.value) {
       late final player = plPlayerController.videoPlayerController;
       if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
         if (player != null && player.state.playing) {
@@ -457,6 +463,34 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         controller: plPlayerController,
       ),
 
+      /// 逐帧步进（听视频时没有画面，不显示）
+      BottomControlType.frameBack || BottomControlType.frameForward => Obx(
+        () => plPlayerController.onlyPlayAudio.value
+            ? const SizedBox.shrink()
+            : FrameStepButton(
+                controller: plPlayerController,
+                back: bottomControl == BottomControlType.frameBack,
+                width: widgetWidth,
+              ),
+      ),
+
+      /// 步进后的精确时间与帧号
+      BottomControlType.frameInfo => Obx(() {
+        final label = plPlayerController.frameStepLabel.value;
+        if (label == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        );
+      }),
+
       /// 高能进度条
       BottomControlType.dmChart => Obx(
         () {
@@ -564,7 +598,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         ),
         onTap: () {
           if (videoDetailController.isFileSource) {
-            // TODO
+            if (introController case final LocalIntroController local) {
+              _showOfflineQueue(local);
+            }
             return;
           }
           // part -> playAll -> season(pgc)
@@ -881,10 +917,14 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
     final isNotFileSource = !plPlayerController.isFileSource;
 
+    // 逐帧步进只在全屏提供：竖屏小窗按钮区太挤，且容易误触
+    final showFrameStep = isFullScreen && !plPlayerController.isLive;
     List<BottomControlType> userSpecifyItemLeft = [
       .playOrPause,
+      if (showFrameStep) ...[.frameBack, .frameForward],
       .time,
       if (!isNotFileSource || anySeason) ...[.pre, .next],
+      if (showFrameStep) .frameInfo,
     ];
 
     final flag =
@@ -893,7 +933,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
       if (plPlayerController.isAnim) .superResolution,
       if (isNotFileSource) .viewPoints,
-      if (isNotFileSource && anySeason) .episode,
+      // 离线播放：全屏时用它打开播放队列（竖屏时队列就在简介页）
+      if (isNotFileSource ? anySeason : isFullScreen) .episode,
       if (flag) .fit,
       if (isNotFileSource) .aiTranslate,
       .subtitle,
@@ -909,6 +950,25 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       right: Row(
         mainAxisSize: .min,
         children: userSpecifyItemRight.map(progressWidget).toList(),
+      ),
+    );
+  }
+
+  void _showOfflineQueue(LocalIntroController local) {
+    final theme = Theme.of(context);
+    PageUtils.showVideoBottomSheet(
+      context,
+      child: Material(
+        color: theme.colorScheme.surface,
+        clipBehavior: Clip.hardEdge,
+        child: CustomScrollView(
+          slivers: [
+            buildLocalQueueSlivers(local),
+            SliverToBoxAdapter(
+              child: SizedBox(height: MediaQuery.viewPaddingOf(context).bottom),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1369,6 +1429,40 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       key: _playerKey,
       children: <Widget>[
         _videoWidget,
+
+        // 听视频时没有画面：离线播放显示本地封面（静态图，不产生持续重绘）
+        if (!isLive && (widget.videoDetailController?.isFileSource ?? false))
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Obx(() {
+                if (!plPlayerController.onlyPlayAudio.value) {
+                  return const SizedBox.shrink();
+                }
+                // 订阅 cid：队列切到下一首时更新封面
+                videoDetailController.cid.value;
+                final entry = videoDetailController.entry;
+                return ColoredBox(
+                  color: Colors.black,
+                  child: entry.hasLocalCover
+                      ? LayoutBuilder(
+                          builder: (context, constraints) => Image.file(
+                            File(entry.coverPath),
+                            fit: BoxFit.contain,
+                            cacheWidth: constraints.maxWidth.cacheSize(context),
+                            gaplessPlayback: true,
+                          ),
+                        )
+                      : const Center(
+                          child: Icon(
+                            Icons.headphones,
+                            size: 48,
+                            color: Colors.white54,
+                          ),
+                        ),
+                );
+              }),
+            ),
+          ),
 
         if (widget.danmuWidget case final danmaku?)
           Positioned.fill(top: 4, child: danmaku),

@@ -1,8 +1,10 @@
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/video/video_detail/stat_detail.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
-import 'package:PiliPlus/pages/download/download/controller.dart';
+import 'package:PiliPlus/pages/download/queue/offline_queue_widgets.dart'
+    show OfflineQueueHeader;
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
@@ -10,6 +12,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:get/get.dart';
 
+/// 离线播放页的「简介」：显示并驱动全局离线播放队列 [OfflineQueue]
 class LocalIntroController extends CommonIntroController {
   @override
   void queryVideoIntro() {}
@@ -38,38 +41,25 @@ class LocalIntroController extends CommonIntroController {
   @override
   bool get isShowOnlineTotal => false;
 
-  late final Set<String> aidSet = {};
+  final queue = OfflineQueue.instance;
 
-  @override
-  void onClose() {
-    aidSet.clear();
-    super.onClose();
-  }
+  RxList<BiliDownloadEntryInfo> get list => queue.items;
+  RxInt get index => queue.index;
 
   @override
   void onInit() {
     super.onInit();
     videoDetail.value.title = videoDetailCtr.args['title'];
-    final controller = Get.find<DownloadController>();
-    final list = <BiliDownloadEntryInfo>[];
-    for (final seaon in controller.allSeasons) {
-      for (final page in seaon.pages) {
-        final items = page.entries..sort(downloadEntrySort);
-        final completed = items.where((e) => e.isCompleted);
-        list.addAllIf(completed.isNotEmpty, completed);
-        if (completed.length == 1) {
-          aidSet.add(page.pageId);
-        }
-      }
-    }
-    this.list.value = list;
-    final currCid = videoDetailCtr.cid.value;
-    final index = list.indexWhere((e) => e.cid == currCid);
-    this.index.value = index;
+    // 从缓存列表进入时队列已由入口设定好；其他途径（如搜索结果）进入、
+    // 或当前视频不在队列中时，以全部缓存为队列（原来的行为）。
+    // 原来直接 Get.find<DownloadController>()：缓存页不在路由栈中时会崩溃，
+    // 当前视频不在列表中时 index 为 -1 会越界
+    final entry = videoDetailCtr.entry;
+    queue.prepareFor(entry);
     if (PlatformUtils.isMobile) {
-      onVideoDetailChange(list[index]);
+      onVideoDetailChange(queue.current ?? entry);
     }
-    if (index != 0) {
+    if (index.value > 0) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
         try {
           final state = videoDetailCtr.scrollKey.currentState;
@@ -88,47 +78,62 @@ class LocalIntroController extends CommonIntroController {
     }
   }
 
-  final index = (-1).obs;
-  double get _offset => index * 112 + 7 - 35;
-  final list = RxList<BiliDownloadEntryInfo>();
+  /// 队列面板头部高度 + 每项 112
+  double get _offset => OfflineQueueHeader.height + index.value * 112 + 7 - 35;
 
+  /// 手动下一首（下一个按钮、通知栏、耳机）
   @override
   bool nextPlay() {
-    final next = index.value + 1;
-    if (next < list.length) {
-      playIndex(next);
-      return true;
+    final next = queue.nextIndex(auto: false);
+    if (next == null) return false;
+    if (next == index.value) {
+      _replay();
     } else {
-      final playCtr = videoDetailCtr.plPlayerController;
-      if (playCtr.playRepeat == PlayRepeat.listCycle) {
-        if (list.length == 1) {
-          if (playCtr.videoPlayerController case final ctr?) {
-            ctr.seek(Duration.zero).whenComplete(ctr.play);
-          }
-        } else {
-          playIndex(0);
-        }
-        return true;
-      }
+      playIndex(next);
     }
-    return false;
+    return true;
+  }
+
+  /// 播完后按队列的循环方式自动切换，返回是否继续播放
+  bool onPlayCompleted() {
+    final next = queue.nextIndex(auto: true);
+    if (next == null) return false;
+    if (next == index.value) {
+      _replay();
+    } else {
+      playIndex(next);
+    }
+    return true;
   }
 
   @override
   bool prevPlay() {
-    final prev = index.value - 1;
-    if (prev >= 0) {
-      playIndex(prev);
+    // 听歌时沿用音乐播放器的习惯：播放超过 3 秒时「上一首」先回到开头
+    final ctr = videoDetailCtr.plPlayerController;
+    if (queue.audioOnly.value &&
+        ctr.positionInMilliseconds > 3000 &&
+        ctr.videoPlayerController != null) {
+      ctr.seekTo(Duration.zero, isSeek: false);
       return true;
     }
-    return false;
+    final prev = queue.prevIndex();
+    if (prev == null) return false;
+    playIndex(prev);
+    return true;
   }
 
-  void playIndex(
-    int index, {
-    BiliDownloadEntryInfo? entry,
-  }) {
+  void _replay() {
+    videoDetailCtr.plPlayerController.play(repeat: true);
+  }
+
+  void playIndex(int index, {BiliDownloadEntryInfo? entry}) {
     entry ??= list[index];
+    final ctr = videoDetailCtr.plPlayerController;
+    // 正在播放或刚播完时切换：切换期间保持前台服务，见 beginTransition
+    if (ctr.playerStatus.isPlaying || ctr.playerStatus.isCompleted) {
+      ctr.beginTransition();
+    }
+    queue.setIndex(index);
     videoDetailCtr
       ..onReset()
       ..cover.value = entry.cover
@@ -141,13 +146,33 @@ class LocalIntroController extends CommonIntroController {
     videoDetail
       ..value.title = entry.showTitle
       ..refresh();
-    this.index.value = index;
     if (PlatformUtils.isMobile) {
       onVideoDetailChange(entry);
+    }
+  }
+
+  /// 切换听歌模式并立即作用于当前播放
+  void setAudioOnly(bool value) {
+    queue.setAudioOnly(value);
+    final ctr = videoDetailCtr.plPlayerController;
+    if (ctr.onlyPlayAudio.value == value) return;
+    ctr.onlyPlayAudio.value = value;
+    final player = ctr.videoPlayerController;
+    if (player == null) return;
+    if (!value && player.state.tracks.video.length <= 2) {
+      // 当前只打开了音频文件，需要重新打开才有视频
+      videoDetailCtr.playerInit();
+    } else {
+      player.setProperty('file-local-options/vid', value ? 'no' : 'auto');
     }
   }
 
   void onVideoDetailChange(BiliDownloadEntryInfo entry) {
     videoPlayerServiceHandler?.onVideoDetailChange(entry, entry.cid, heroTag);
   }
+
+  /// 播放页「播放顺序」菜单可选的项
+  static const repeatModes = OfflineQueue.repeatModes;
+
+  PlayRepeat get repeat => queue.repeat.value;
 }

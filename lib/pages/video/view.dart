@@ -365,6 +365,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       /// 顺序播放 列表循环
       if (shutdownTimerService.isWaiting) {
         shutdownTimerService.handleWaiting();
+      } else if (introController case final LocalIntroController local) {
+        // 离线播放按播放队列自己的循环方式
+        exitFlag = !local.onPlayCompleted();
       } else {
         switch (plPlayerController!.playRepeat) {
           case PlayRepeat.singleCycle:
@@ -373,7 +376,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           case PlayRepeat.listOrder:
           case PlayRepeat.listCycle:
           case PlayRepeat.autoPlayRelated:
+            // 在线连播需要先请求播放地址，切换期间保持前台服务
+            plPlayerController!.beginTransition();
             exitFlag = !introController.nextPlay();
+            if (exitFlag) plPlayerController!.endTransition();
           case PlayRepeat.pause:
         }
       }

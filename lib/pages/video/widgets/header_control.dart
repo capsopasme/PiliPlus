@@ -39,6 +39,7 @@ import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
@@ -610,6 +611,12 @@ class HeaderControlState extends State<HeaderControl>
                             return ActionRowLineItem(
                               iconData: Icons.headphones,
                               onTap: () {
+                                // 离线播放时与播放队列的听歌模式同步
+                                if (isFileSource) {
+                                  OfflineQueue.instance.setAudioOnly(
+                                    !onlyPlayAudio,
+                                  );
+                                }
                                 plPlayerController.onlyPlayAudio.value =
                                     !onlyPlayAudio;
                                 final player =
@@ -691,13 +698,22 @@ class HeaderControlState extends State<HeaderControl>
                   leading: const Icon(Icons.repeat, size: 20),
                   title: const Text('播放顺序', style: titleStyle),
                   titleStyle: theme.textTheme.bodyLarge,
+                  // 离线播放改的是播放队列的循环方式（不影响在线视频的设置）
                   value: () {
-                    final value = plPlayerController.playRepeat;
+                    final value = isFileSource
+                        ? OfflineQueue.instance.repeat.value
+                        : plPlayerController.playRepeat;
                     return (value, value.label);
                   },
-                  itemBuilder: (_) => enumItemBuilder(PlayRepeat.values),
+                  itemBuilder: (_) => enumItemBuilder(
+                    isFileSource ? OfflineQueue.repeatModes : PlayRepeat.values,
+                  ),
                   onSelected: (value, setState) {
-                    plPlayerController.setPlayRepeat(value);
+                    if (isFileSource) {
+                      OfflineQueue.instance.setRepeat(value);
+                    } else {
+                      plPlayerController.setPlayRepeat(value);
+                    }
                     setState();
                   },
                   descPosType: .subtitle,

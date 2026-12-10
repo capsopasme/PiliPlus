@@ -51,6 +51,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
@@ -365,6 +366,10 @@ class VideoDetailController extends GetxController
     } else {
       defaultST = Duration.zero;
     }
+    // 听歌模式（离线队列）：只打开音频文件，每首从头播放
+    final audioOnly = OfflineQueue.instance.audioOnly.value;
+    plPlayerController.onlyPlayAudio.value = audioOnly;
+    if (audioOnly) defaultST = Duration.zero;
     data = PlayUrlModel(timeLength: entry.totalTimeMilli);
     _setVideoHeight();
   }
@@ -1271,6 +1276,8 @@ class VideoDetailController extends GetxController
   }
 
   void makeHeartBeat() {
+    // 离线播放不联网
+    if (isFileSource) return;
     if (plPlayerController.enableHeart &&
         !plPlayerController.playerStatus.isCompleted &&
         playedTime != null) {

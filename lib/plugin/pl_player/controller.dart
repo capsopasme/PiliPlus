@@ -866,12 +866,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
 
       if (_playerCount == 0) {
+        _endTransition();
         return;
       }
       // 配置Player 音轨、字幕等等
       await _createVideoController(dataSource, seekTo, volume, duration);
 
       if (_playerCount == 0) {
+        _endTransition();
         _removeListeners();
         _videoPlayerController?.dispose();
         _videoPlayerController = null;
@@ -889,8 +891,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
 
       await _initializePlayer();
+      if (!autoplay) _endTransition();
       onInit?.call();
     } catch (err, stackTrace) {
+      _endTransition();
       dataStatus.value = DataStatus.error;
       if (kDebugMode) {
         debugPrint(stackTrace.toString());
@@ -1081,28 +1085,60 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 离线缓存读取缓冲（仅 Android，跟随「网络省电」）：一次读入约 120 秒，
   /// 剩余 1/4 时再读下一段，让存储和解封装线程在两次读取之间长时间休眠；
   /// 原来是 cache=no，播放期间持续小块读盘。
-  late final bool _lowPowerFileRead = Platform.isAndroid && Pref.lowPowerNetwork;
+  late final bool _lowPowerFileRead =
+      Platform.isAndroid && Pref.lowPowerNetwork;
 
   static const _fileBufferMaxBytes = 64 * 0x100000;
 
-  Map<String, String> _fileBufferOptions(FileSource source, Duration? duration) {
+  /// 听歌模式整首读入的上限：超过时退回到按时长分段读取
+  static const _audioWholeFileMaxBytes = 48 * 0x100000;
+
+  Future<Map<String, String>> _fileBufferOptions(
+    FileSource source,
+    Duration? duration,
+  ) async {
     if (!_lowPowerFileRead) return const {'cache': 'no'};
     double secs = 120.0 * _playbackSpeed.value;
-    // 按文件平均码率估算 64MB 能缓冲多久：高码率（如 4K）时若秒数上限大于
-    // 字节上限能容纳的时长，hysteresis 永远达不到，就会退化成持续读盘
     final totalSecs = (duration?.inMilliseconds ?? 0) / 1000;
+    // 只播放音频时实际读取的文件：DASH 为 audio.m4s；单文件 MP4 无法分离，仍读整个文件
+    final audioOnly = onlyPlayAudio.value;
+    final audioPath = source.audioSource;
+    final readsAudioOnly =
+        audioOnly && audioPath != null && audioPath.isNotEmpty;
+    int bytes = 0;
     if (totalSecs > 0) {
-      int bytes = 0;
+      // 异步取文件大小：原来用 lengthSync 在主线程同步 stat，切歌时与
+      // 页面重建挤在同一帧
       try {
-        bytes += File(source.videoSource).lengthSync();
-        if (source.audioSource case final audio?) {
-          bytes += File(audio).lengthSync();
+        if (readsAudioOnly) {
+          bytes = await File(audioPath).length();
+        } else {
+          bytes = await File(source.videoSource).length();
+          if (audioPath case final audio? when audio.isNotEmpty) {
+            bytes += await File(audio).length();
+          }
         }
       } catch (_) {}
-      if (bytes > 0) {
-        final fitSecs = _fileBufferMaxBytes * 0.8 / (bytes / totalSecs);
-        if (fitSecs < secs) secs = max(fitSecs, 8.0);
-      }
+    }
+    if (readsAudioOnly && bytes > 0 && bytes <= _audioWholeFileMaxBytes) {
+      // 听歌模式：音频文件很小（4 分钟 320kbps 约 10MB），起播时一次读完，
+      // 之后整首歌期间存储与解封装线程完全休眠
+      final maxBytes = min(
+        bytes + (bytes >> 3) + 0x100000,
+        _fileBufferMaxBytes,
+      );
+      return {
+        'cache': 'yes',
+        'cache-secs': (totalSecs + 5).toStringAsFixed(3),
+        'demuxer-max-bytes': '$maxBytes',
+        'demuxer-max-back-bytes': '0',
+      };
+    }
+    // 按文件平均码率估算 64MB 能缓冲多久：高码率（如 4K）时若秒数上限大于
+    // 字节上限能容纳的时长，hysteresis 永远达不到，就会退化成持续读盘
+    if (bytes > 0) {
+      final fitSecs = _fileBufferMaxBytes * 0.8 / (bytes / totalSecs);
+      if (fitSecs < secs) secs = max(fitSecs, 8.0);
     }
     return {
       'cache': 'yes',
@@ -1152,18 +1188,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         // 播放页期间改为黑色，避免切换瞬间闪白边
         WindowUtils.setVideoBackground(true);
       }
-      // 竖屏小窗与全屏都限制：竖屏播放（尤其开着弹幕时）若跟随 120Hz，
-      // 弹幕 Ticker 每个 vsync 都要渲染一帧，功耗约为 60Hz 时的两倍。
-      // 实际切换推迟到起播后，见 [_refreshRateLimitPending]
-      _refreshRateLimitPending = _lowPowerRefreshRate;
+      // 只在全屏时限制（竖屏页面滚动、评论区等保持高刷）。全屏期间画面与
+      // 弹幕占满屏幕，跟随 120Hz 时弹幕 Ticker 每个 vsync 都要渲染一帧，
+      // 功耗约为 60Hz 时的两倍。实际切换推迟到起播后，见 [_refreshRateLimitPending]
+      _refreshRateLimitPending = _lowPowerRefreshRate && isFullScreen.value;
       if (isAnim && superResolutionType.value != .disable) {
         await setShader();
       }
     }
 
+    final fileOptions = dataSource is FileSource
+        ? await _fileBufferOptions(dataSource, duration)
+        : null;
+    if (_playerCount == 0) return;
     final Map<String, String> extras = {
-      if (dataSource is FileSource)
-        ..._fileBufferOptions(dataSource, duration)
+      if (fileOptions != null)
+        ...fileOptions
       else if (isLive)
         ...liveBuffer
       else
@@ -1173,7 +1213,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     };
 
     String video = dataSource.videoSource;
-    if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
+    final audioSource = dataSource.audioSource;
+    if (onlyPlayAudio.value && (audioSource == null || audioSource.isEmpty)) {
+      // 单文件（MP4）听视频：不选视频轨，mpv 不再解码视频
+      extras['vid'] = 'no';
+    }
+    if (audioSource case final audio? when (audio.isNotEmpty)) {
       if (onlyPlayAudio.value) {
         video = audio;
       } else {
@@ -1308,14 +1353,52 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _stopWakeLock() {
+    // 连播切换中：保持常亮，也不向系统报告暂停，见 [beginTransition]
+    if (_transitioning) return;
     WakelockPlus.disable();
     _updatePlaybackState(debugLabel: 'onVideoPaused');
   }
 
+  /// 连播切换中（上一条播完或被切走 → 下一条起播）
+  bool _transitioning = false;
+  Timer? _transitionTimer;
+
+  /// 连播切到下一条之前调用。
+  ///
+  /// 切换期间（读文件、重建解码器，通常零点几秒，在线视频还要请求播放地址）
+  /// 向系统报告「缓冲中」而不是「已暂停/已结束」。否则 audio_service 会在
+  /// 暂停时退出前台服务（androidStopForegroundOnPause），而应用在后台时
+  /// Android 12+ 不允许再次进入前台服务、Android 15+ 拿不到音频焦点，
+  /// 熄屏听歌单会在切歌处断掉，且之后通知栏也无法恢复播放。
+  ///
+  /// 下一条开始播放、出错、页面关闭、用户主动暂停时结束；兜底 10 秒超时。
+  void beginTransition() {
+    if (_playerCount == 0) return;
+    _transitioning = true;
+    _transitionTimer?.cancel();
+    _transitionTimer = Timer(const Duration(seconds: 10), _endTransition);
+    _stopWakeLockTimer();
+    if (_videoPlayerController != null) _updatePlaybackState();
+  }
+
+  void _endTransition({bool resumed = false}) {
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    if (!_transitioning) return;
+    _transitioning = false;
+    // 没能续上播放：补上切换期间被跳过的暂停处理（关闭常亮、上报暂停）
+    if (!resumed && _playerCount != 0 && !playerStatus.isPlaying) {
+      _startWakeLockTimer();
+    }
+  }
+
+  void endTransition() => _endTransition();
+
   void _updatePlaybackState({Duration? position, String? debugLabel}) {
+    final transitioning = _transitioning && !playerStatus.isPlaying;
     videoPlayerServiceHandler?.onUpdateState(
-      playerStatus,
-      isBuffering.value,
+      transitioning ? PlayerStatus.paused : playerStatus,
+      transitioning || isBuffering.value,
       isLive,
       position: position ?? _videoPlayerController!.state.position,
       speed: playbackSpeed,
@@ -1331,11 +1414,35 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions = [
       /// playing
       stream.playing.listen((bool playing) {
+        // frame-step 会让 mpv 先恢复播放、走一帧后再暂停。这两次状态变化
+        // 不当作播放/暂停处理：否则会刷新 MediaSession、开关屏幕常亮、
+        // 触发自动小窗、恢复弹幕和页面动画
+        if (_frameStepping) {
+          if (playing) {
+            _stepUnpaused = true;
+            return;
+          }
+          if (_stepUnpaused) {
+            // 这一步走完了
+            _stepUnpaused = false;
+            _frameStepping = false;
+            _frameStepTimer?.cancel();
+            _frameStepTimer = null;
+            return;
+          }
+        }
+        // 步进后通过双击等途径直接恢复播放（未经过 play()）时也要取消静音
+        if (playing && (_frameStepMuted || frameStepLabel.value != null)) {
+          _endFrameStep();
+        }
         if (playing) {
           playerStatus = .playing;
-          if (_lowPowerRefreshRate && !DisplayModeUtils.isLimited) {
+          if (_lowPowerRefreshRate &&
+              isFullScreen.value &&
+              !DisplayModeUtils.isLimited) {
             _refreshRateLimitPending = true;
           }
+          _endTransition(resumed: true);
           _stopWakeLockTimer();
           _updatePlaybackState();
           WakelockPlus.enable();
@@ -1392,7 +1499,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             }
             if (_refreshRateLimitPending) {
               _refreshRateLimitPending = false;
-              DisplayModeUtils.limitForPlayback();
+              // 等待期间可能已退出全屏
+              if (isFullScreen.value) DisplayModeUtils.limitForPlayback();
             }
           }
           if (posInSeconds == 0 && playerStatus.isPlaying) {
@@ -1594,6 +1702,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放视频
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     if (_playerCount == 0) return;
+    _endFrameStep();
     // 播放时自动隐藏控制条
     controls = !hideControls;
     // repeat为true，将从头播放
@@ -1610,12 +1719,82 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    // setDataSource 内部切换时的暂停（notify: false）不算
+    if (notify) _endTransition();
     await _videoPlayerController?.pause();
     playerStatus = .paused;
 
     // 主动暂停时让出音频焦点
     if (!isInterrupt) {
       audioSessionHandler?.setActive(false);
+    }
+  }
+
+  /// 逐帧步进期间（含 mpv 恢复播放→走一帧→暂停的过程）
+  bool _frameStepping = false;
+  bool _stepUnpaused = false;
+  bool _frameStepMuted = false;
+  Timer? _frameStepTimer;
+
+  /// 步进后显示的精确时间与帧号，恢复播放时清空
+  final RxnString frameStepLabel = RxnString();
+
+  /// 逐帧步进（全屏）。[back] 为后退一帧：mpv 需从上一个关键帧解码到
+  /// 目标帧（精确跳转），开销远大于前进，因此不做长按连续后退。
+  Future<void> frameStep({bool back = false}) async {
+    final player = _videoPlayerController;
+    if (player == null || isLive || onlyPlayAudio.value || _playerCount == 0) {
+      return;
+    }
+    if (playerStatus.isPlaying) {
+      await pause();
+    }
+    if (!back) {
+      // 前进一帧：mpv 恢复播放→走一帧→暂停，这对事件由 playing 监听吞掉。
+      // 后退是精确跳转，不改变暂停状态
+      _frameStepping = true;
+      // 走这一帧时 mpv 会短暂输出对应的音频，静音避免「哒」的一声
+      if (!_frameStepMuted) {
+        _frameStepMuted = true;
+        player.setProperty('mute', 'yes');
+      }
+      _frameStepTimer?.cancel();
+      // 兜底：到达文件末尾等情况下 mpv 不会产生这对事件
+      _frameStepTimer = Timer(const Duration(seconds: 1), () {
+        _frameStepTimer = null;
+        _frameStepping = false;
+        _stepUnpaused = false;
+      });
+    }
+    try {
+      await player.command([back ? 'frame-back-step' : 'frame-step']);
+    } catch (_) {
+      return;
+    }
+    // 读取一次即可（同步 FFI 调用），不常驻观察高频属性
+    try {
+      final pos = double.tryParse(player.getProperty('time-pos'));
+      final frame = player.getProperty('estimated-frame-number');
+      if (pos != null) {
+        final ms = (pos * 1000).round();
+        final m = ms ~/ 60000;
+        final sec = (ms % 60000) / 1000;
+        final label =
+            '${m.toString().padLeft(2, '0')}:${sec.toStringAsFixed(3).padLeft(6, '0')}';
+        frameStepLabel.value = frame.isEmpty ? label : '$label  #$frame';
+      }
+    } catch (_) {}
+  }
+
+  void _endFrameStep() {
+    _frameStepTimer?.cancel();
+    _frameStepTimer = null;
+    _frameStepping = false;
+    _stepUnpaused = false;
+    frameStepLabel.value = null;
+    if (_frameStepMuted) {
+      _frameStepMuted = false;
+      _videoPlayerController?.setProperty('mute', 'no');
     }
   }
 
@@ -1819,6 +1998,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!val) popOnExitFullScreen = false;
     isFullScreen.value = val;
     updateSubtitleStyle();
+    if (_lowPowerRefreshRate) {
+      if (val) {
+        // 进入全屏时不立即切换：旋转/全屏动画期间切显示模式会顿帧，
+        // 等播放进度下一次跳秒时再限制（暂停中则等恢复播放）
+        _refreshRateLimitPending = true;
+      } else {
+        restoreRefreshRate();
+      }
+    }
   }
 
   double screenRatio = 0.0;
@@ -2030,7 +2218,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     dynamic pgcType,
     VideoType? videoType,
   }) {
+    // 离线播放完全不联网：不上报心跳/历史，也不回传推荐反馈
     if (isLive ||
+        isFileSource ||
         !enableHeart ||
         progress == 0 ||
         (playerStatus.isPaused && !isManual)) {
@@ -2061,8 +2251,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     switch (type) {
       case .playing:
-        // 离线播放不定时上报，暂停、播完、退出时仍会上报，历史记录不丢
-        if (_lowPowerFileRead && isFileSource) return null;
         if (progress - _heartDuration >= _heartBeatInterval) {
           _heartDuration = progress;
           return send();
@@ -2179,6 +2367,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _cancelTraceSubs();
     _positionListeners.clear();
     _statusListeners.clear();
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    _transitioning = false;
+    _frameStepTimer?.cancel();
+    _frameStepTimer = null;
+    _frameStepping = false;
+    _stepUnpaused = false;
+    _frameStepMuted = false;
+    frameStepLabel.value = null;
     _stopWakeLockTimer();
     WakelockPlus.disable();
     if (kDebugMode) {

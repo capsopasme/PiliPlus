@@ -12,6 +12,7 @@ import 'package:PiliPlus/pages/common/multi_select/base.dart'
 import 'package:PiliPlus/pages/download/detail/widgets/item.dart';
 import 'package:PiliPlus/pages/download/download/controller.dart';
 import 'package:PiliPlus/pages/download/download_action_mixin.dart';
+import 'package:PiliPlus/pages/download/queue/offline_queue_widgets.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -109,10 +110,21 @@ class _DownloadDetailPageState extends State<DownloadDetailPage>
         child: SimpleScaffold(
           appBar: MultiSelectAppBarWidget(
             ctr: this,
-            actions: [updateBtn()],
+            actions: [
+              OfflinePlayMenuButton(
+                entries: () => allChecked.toList(),
+                onDone: handleSelect,
+              ),
+              updateBtn(),
+            ],
             child: AppBar(
               title: Text(widget.title),
               actions: [
+                IconButton(
+                  tooltip: '播放全部',
+                  onPressed: () => playOfflineList(_downloadItems.toList()),
+                  icon: const Icon(Icons.play_circle_outline),
+                ),
                 IconButton(
                   tooltip: '多选',
                   onPressed: () {
@@ -160,6 +172,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage>
                             GStorage.watchProgress.delete(entry.cid.toString());
                           },
                           controller: this,
+                          queueContext: _downloadItems.toList,
                         );
                       },
                       itemCount: _downloadItems.length,

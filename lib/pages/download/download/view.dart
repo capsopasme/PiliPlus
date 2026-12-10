@@ -16,8 +16,10 @@ import 'package:PiliPlus/pages/download/download/widgets/group.dart';
 import 'package:PiliPlus/pages/download/download/widgets/page.dart';
 import 'package:PiliPlus/pages/download/download/widgets/season.dart';
 import 'package:PiliPlus/pages/download/download_action_mixin.dart';
+import 'package:PiliPlus/pages/download/queue/offline_queue_widgets.dart';
 import 'package:PiliPlus/pages/download/search/view.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
+import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -212,6 +214,32 @@ class _DownloadPageState extends State<DownloadPage>
         title: Text(info.group.name),
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
+          if (info.items.isNotEmpty) ...[
+            DialogOption(
+              onPressed: () {
+                Get.back();
+                playOfflineList(OfflineQueue.expandSeasons(info.items));
+              },
+              child: const Text('播放全部', style: TextStyle(fontSize: 14)),
+            ),
+            DialogOption(
+              onPressed: () {
+                Get.back();
+                playOfflineList(
+                  OfflineQueue.expandSeasons(info.items),
+                  shuffle: true,
+                );
+              },
+              child: const Text('随机播放', style: TextStyle(fontSize: 14)),
+            ),
+            DialogOption(
+              onPressed: () {
+                Get.back();
+                addToOfflineQueue(OfflineQueue.expandSeasons(info.items));
+              },
+              child: const Text('加入播放队列', style: TextStyle(fontSize: 14)),
+            ),
+          ],
           DialogOption(
             onPressed: () async {
               Get.back();
@@ -302,6 +330,11 @@ class _DownloadPageState extends State<DownloadPage>
           appBar: MultiSelectAppBarWidget(
             ctr: _controller,
             actions: [
+              OfflinePlayMenuButton(
+                entries: () =>
+                    OfflineQueue.expandSeasons(_controller.allChecked),
+                onDone: _controller.handleSelect,
+              ),
               TextButton(
                 style: TextButton.styleFrom(visualDensity: .compact),
                 onPressed: _showMoveDialog,
@@ -350,6 +383,19 @@ class _DownloadPageState extends State<DownloadPage>
                     icon: const Icon(Icons.search),
                   ),
                 ],
+                if (_isGroupPage)
+                  IconButton(
+                    tooltip: '播放全部',
+                    onPressed: () => playOfflineList(
+                      OfflineQueue.expandSeasons(_controller.seasons),
+                    ),
+                    icon: const Icon(Icons.play_circle_outline),
+                  ),
+                IconButton(
+                  tooltip: '播放队列',
+                  onPressed: () => showOfflineQueueSheet(context),
+                  icon: const Icon(Icons.queue_music),
+                ),
                 IconButton(
                   tooltip: '多选',
                   onPressed: () {
@@ -468,6 +514,9 @@ class _DownloadPageState extends State<DownloadPage>
                                 checked: season.checked,
                                 onSelect: (_) => _controller.onSelect(season),
                                 controller: _controller,
+                                queueContext: () => OfflineQueue.expandSeasons(
+                                  _controller.seasons,
+                                ),
                               );
                             }
 

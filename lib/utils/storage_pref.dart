@@ -875,7 +875,7 @@ abstract final class Pref {
   static bool get lowPowerBgNoVideo =>
       _setting.get(SettingBoxKey.lowPowerBgNoVideo, defaultValue: true);
 
-  /// 低功耗：播放页限制屏幕刷新率为 60Hz（仅 Android）
+  /// 低功耗：全屏播放时限制屏幕刷新率为 60Hz（仅 Android）
   static bool get lowPowerRefreshRate =>
       _setting.get(SettingBoxKey.lowPowerRefreshRate, defaultValue: true);
 
