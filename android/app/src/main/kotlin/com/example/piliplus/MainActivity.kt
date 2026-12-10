@@ -29,6 +29,7 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+        VideoScreenshot.register(flutterEngine, this)
     }
 
     /**

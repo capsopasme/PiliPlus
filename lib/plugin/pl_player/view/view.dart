@@ -1962,8 +1962,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                             size: 20,
                             color: Colors.white,
                           ),
+                          // 动态截图需要在线视频流，离线视频没有
                           onLongPress:
-                              (Platform.isAndroid || kDebugMode) && !isLive
+                              (Platform.isAndroid || kDebugMode) &&
+                                  !isLive &&
+                                  !plPlayerController.isFileSource
                               ? _screenshotWebp
                               : null,
                           onTap: plPlayerController.takeScreenshot,

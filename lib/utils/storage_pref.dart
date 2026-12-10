@@ -962,6 +962,9 @@ abstract final class Pref {
   static bool get showFsScreenshotBtn =>
       _setting.get(SettingBoxKey.showFsScreenshotBtn, defaultValue: true);
 
+  static bool get screenshotCropBlack =>
+      _setting.get(SettingBoxKey.screenshotCropBlack, defaultValue: true);
+
   static bool get showFsLockBtn =>
       _setting.get(SettingBoxKey.showFsLockBtn, defaultValue: true);
 

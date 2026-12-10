@@ -2,9 +2,11 @@ import 'dart:async' show Completer, StreamSubscription, Timer;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show File, Platform;
 import 'dart:math' show max, min;
+import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui;
 
 import 'package:PiliPlus/common/assets.dart';
+import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -37,7 +39,6 @@ import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/display_mode_utils.dart';
-import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/box_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
@@ -58,7 +59,7 @@ import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart'
-    show DeviceOrientation, HapticFeedback, KeyDownEvent, LogicalKeyboardKey;
+    show DeviceOrientation, HapticFeedback, MethodChannel, PlatformException;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:get/get.dart';
@@ -2449,79 +2450,108 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     videoShot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
   }
 
-  Future<void> takeScreenshot() async {
-    SmartDialog.showToast('截图中');
-    final image = await videoPlayerController?.screenshot();
-    if (image == null) {
-      SmartDialog.showToast(
-        lowPowerVo ? '截图失败，低功耗视频直出模式不支持截图' : '截图失败',
-      );
-      return;
-    }
+  static const _screenshotChannel = MethodChannel('piliplus/screenshot');
+  bool _screenshotting = false;
 
-    var saved = false;
-    Future<void> save() async {
-      if (saved) return;
-      saved = true;
-      Get.back(result: false);
-      final bytes = await image.toByteData(format: .png);
-      image.dispose();
-      if (bytes != null) {
-        final time = DurationUtils.formatDuration(
-          positionInMilliseconds / 1000,
-        ).replaceAll(':', '-');
-        ImageUtils.saveByteImg(
-          bytes: bytes.buffer.asUint8List(),
-          fileName: 'screenshot_${cid}_$time',
+  /// 截图：视频原始分辨率、PNG 无损，直接存入相册（Pictures/PiliPlus），不再需要点预览确认。
+  ///
+  /// Android 从视频 Surface 读取最后送显的一帧（PixelCopy），低功耗直出模式也能用，
+  /// 不阻塞 UI 线程，只向相册写一次文件；其他平台或取帧失败时退回 mpv 截图。
+  Future<void> takeScreenshot() async {
+    final player = _videoPlayerController;
+    if (_screenshotting || player == null) return;
+    _screenshotting = true;
+    SmartDialog.showToast('截图中');
+    try {
+      final fileName = _screenshotFileName(player);
+      if (Platform.isAndroid) {
+        final err = await _screenshotAndroid(player, fileName);
+        if (err == null) return;
+        if (lowPowerVo) {
+          // mpv 在 mediacodec_embed 下拿不到画面，不必再试
+          SmartDialog.showToast('截图失败（$err）');
+          return;
+        }
+      }
+      final image = await player.screenshot();
+      final bytes = await image?.toByteData(format: .png);
+      image?.dispose();
+      if (bytes == null) {
+        SmartDialog.showToast('截图失败');
+        return;
+      }
+      await ImageUtils.saveByteImg(
+        bytes: bytes.buffer.asUint8List(),
+        fileName: fileName,
+        showLoading: false,
+      );
+    } catch (e) {
+      SmartDialog.showToast('截图失败：$e');
+    } finally {
+      _screenshotting = false;
+    }
+  }
+
+  /// 用 mpv 的精确时间命名（逐帧步进后位置流可能还没更新），带毫秒，避免同名
+  String _screenshotFileName(Player player) {
+    double? pos;
+    try {
+      pos = double.tryParse(player.getProperty('time-pos'));
+    } catch (_) {}
+    final ms = ((pos ?? positionInMilliseconds / 1000) * 1000).round();
+    final d = Duration(milliseconds: ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    final time =
+        '${d.inHours > 0 ? '${d.inHours}-' : ''}'
+        '${two(d.inMinutes % 60)}-${two(d.inSeconds % 60)}-'
+        '${(ms % 1000).toString().padLeft(3, '0')}';
+    return 'screenshot_${cid}_$time';
+  }
+
+  /// 已处理（成功，或写相册失败已提示）返回 null；
+  /// 取不到 Surface / PixelCopy 失败返回原因，由调用方决定是否退回 mpv
+  Future<String?> _screenshotAndroid(Player player, String fileName) async {
+    final textureId = _videoController?.id.value;
+    if (textureId == null) return 'no_texture';
+    final params = player.state.videoParams;
+    final rotated = params.rotate == 90 || params.rotate == 270;
+    try {
+      final res = await _screenshotChannel.invokeMapMethod<String, Object?>(
+        'capture',
+        {
+          'textureId': textureId,
+          'fileName': fileName,
+          'album': 'Pictures/${Constants.appName}',
+          'cropBlack': Pref.screenshotCropBlack,
+          // 仅 Android 13 及以下需要；14+ 按缓冲区原始尺寸自动分配
+          'width': rotated ? params.dh : params.dw,
+          'height': rotated ? params.dw : params.dh,
+        },
+      );
+      if (res == null) return 'no_result';
+      if (res['bytes'] case final Uint8List bytes) {
+        // Android 9 及以下：交给原有保存逻辑处理存储权限
+        await ImageUtils.saveByteImg(
+          bytes: bytes,
+          fileName: fileName,
+          showLoading: false,
         );
       } else {
-        SmartDialog.showToast('保存失败');
+        final cropped = res['cropped'] == true ? '，已裁去黑边' : '';
+        SmartDialog.showToast(
+          '已保存到相册 ${res['width']}×${res['height']}$cropped',
+        );
       }
+      return null;
+    } on PlatformException catch (e) {
+      if (kDebugMode) debugPrint('screenshot: ${e.code} ${e.message}');
+      if (e.code == 'save') {
+        // 帧已取到但写相册失败，换 mpv 也一样写不进去
+        SmartDialog.showToast('保存失败：${e.message}');
+        return null;
+      }
+      return '${e.code}: ${e.message}';
     }
-
-    SmartDialog.showToast('点击弹窗或按 Enter 保存截图');
-    final dispose = await showDialog<bool>(
-      context: Get.context!,
-      builder: (context) => Focus(
-        autofocus: true,
-        onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.enter ||
-                  event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-            save();
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: GestureDetector(
-          onTap: save,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: min(MediaQuery.widthOf(context) / 3, 350),
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      width: 5,
-                      color: ColorScheme.of(context).surface,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: RawImage(image: image),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (dispose ?? true) image.dispose();
   }
 
   void onPopInvokedWithResult(bool didPop, Object? result) {

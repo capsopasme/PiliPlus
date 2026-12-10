@@ -71,6 +71,14 @@ List<SettingsModel> get playSettings => [
     setKey: SettingBoxKey.showFsScreenshotBtn,
     defaultVal: true,
   ),
+  if (Platform.isAndroid)
+    const SwitchModel(
+      title: '截图自动裁去黑边',
+      subtitle: '只裁视频画面自带的、两侧对称的纯黑边（如竖屏视频补成横屏），无损裁切，不缩放',
+      leading: Icon(Icons.crop),
+      setKey: SettingBoxKey.screenshotCropBlack,
+      defaultVal: true,
+    ),
   SwitchModel(
     title: '全屏显示电池电量',
     leading: const Icon(Icons.battery_3_bar),

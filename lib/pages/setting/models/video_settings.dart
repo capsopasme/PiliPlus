@@ -35,7 +35,7 @@ List<SettingsModel> get videoSettings => [
       title: '低功耗视频直出',
       subtitle:
           'MediaCodec 解码后直接输出画面（mpv 的 --vo=mediacodec_embed），省去每帧的 GPU 渲染。'
-          '需开启硬解，会忽略「硬解模式」；超分辨率与截图不可用。若出现黑屏请关闭，重新进入视频生效',
+          '需开启硬解，会忽略「硬解模式」；超分辨率不可用。若出现黑屏请关闭，重新进入视频生效',
       leading: Icon(Icons.electric_bolt),
       setKey: SettingBoxKey.lowPowerVo,
       defaultVal: true,
