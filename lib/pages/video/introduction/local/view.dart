@@ -33,11 +33,13 @@ Widget buildLocalQueueSlivers(LocalIntroController controller) {
     slivers: [
       SliverToBoxAdapter(
         child: OfflineQueueHeader(
+          queue: controller.queue,
           onAudioOnly: controller.setAudioOnly,
           onClear: () => controller.queue.clear(keep: controller.queue.current),
         ),
       ),
       OfflineQueueSliverList(
+        queue: controller.queue,
         onTap: (index, entry) => controller.playIndex(index, entry: entry),
       ),
     ],

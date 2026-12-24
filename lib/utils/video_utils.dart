@@ -47,7 +47,7 @@ abstract final class VideoUtils {
               (isAudio && disableAudioCDN)) {
             return url;
           }
-          return uri.replace(host: defaultCDNService.host).toString();
+          return _withHost(uri, defaultCDNService.host);
         }
       }
 
@@ -85,10 +85,16 @@ abstract final class VideoUtils {
                   host: _proxyTf,
                   queryParameters: {'url': mcdnTf},
                 ).toString()
-        : Uri.parse(mcdnUpgcxcode)
-              .replace(host: defaultCDNService.host ?? CDNService.ali.host)
-              .toString();
+        : _withHost(
+            Uri.parse(mcdnUpgcxcode),
+            defaultCDNService.host ?? CDNService.ali.host,
+          );
   }
+
+  /// 换到镜像域名时协议和端口要一起换回 https 默认值：MCDN/PCDN 地址带的
+  /// 私有端口（如 :4483）在镜像节点上没有监听，保留下来会一直连接超时
+  static String _withHost(Uri uri, String? host) =>
+      uri.replace(scheme: 'https', host: host, port: 443).toString();
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {
     final urlInfo = e.urlInfo.getOrFirst(index);

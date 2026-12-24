@@ -16,7 +16,6 @@ import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/pages/download/downloading/view.dart';
 import 'package:PiliPlus/pages/download/queue/offline_queue_widgets.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
-import 'package:PiliPlus/services/offline_queue.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -177,8 +176,10 @@ class DetailItem extends StatelessWidget {
             return;
           }
           if (entry.isCompleted) {
-            OfflineQueue.instance.prepareFor(entry, queueContext?.call());
-            await openOfflinePlayer(entry);
+            await openOfflinePlayer(
+              entry,
+              queueContext: queueContext?.call(),
+            );
             if (context.mounted) {
               Timer(const Duration(milliseconds: 400), () {
                 if (context.mounted) {

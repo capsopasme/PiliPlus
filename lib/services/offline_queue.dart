@@ -9,14 +9,26 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:get/get.dart';
 
-/// 离线缓存的播放队列（全局唯一，跨播放页保留，重启后恢复）。
+/// 离线缓存的播放队列。[instance] 是用户保存的队列（跨播放页保留，重启后恢复）；
+/// 点开队列之外的视频时，该播放页另用一个不落盘的临时队列，见 [openFor]。
 ///
 /// 写盘只发生在队列内容/模式变化和切换曲目时（合并 1 秒内的多次修改），
 /// 播放过程中不写，一首几分钟的歌只产生一次几百字节的写入。
 class OfflineQueue {
-  OfflineQueue._() {
+  OfflineQueue._() : _saved = null {
     _load();
   }
+
+  /// 临时队列：循环方式、听歌模式与 [saved] 共用，内容和随机状态独立
+  OfflineQueue._temporary(OfflineQueue saved) : _saved = saved {
+    shuffle.value = saved.shuffle.value;
+    _service.flagNotifier.add(_sync);
+  }
+
+  /// 临时队列所依附的已保存队列；本身就是已保存队列时为 null
+  final OfflineQueue? _saved;
+
+  bool get isTemporary => _saved != null;
 
   static final OfflineQueue instance = OfflineQueue._();
 
@@ -32,11 +44,11 @@ class OfflineQueue {
 
   /// 当前（或最近一次）播放的位置
   final index = (-1).obs;
-  final repeat = PlayRepeat.listOrder.obs;
+  late final Rx<PlayRepeat> repeat = _saved?.repeat ?? PlayRepeat.listOrder.obs;
   final shuffle = false.obs;
 
   /// 听歌模式：只解码音频、整首一次读入、后台不暂停
-  final audioOnly = false.obs;
+  late final RxBool audioOnly = _saved?.audioOnly ?? false.obs;
 
   /// 开启随机前的顺序（cid），关闭随机时恢复
   List<int>? _originalOrder;
@@ -135,6 +147,7 @@ class OfflineQueue {
   }
 
   void _scheduleSave() {
+    if (isTemporary) return;
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(seconds: 1), _save);
   }
@@ -228,18 +241,27 @@ class OfflineQueue {
     _scheduleSave();
   }
 
-  /// 从缓存列表点开 [entry]：已在队列中则跳到该位置（保留手动编排的队列），
-  /// 否则以 [context]（所在列表）为新队列；没有 [context] 时用全部缓存。
-  void prepareFor(
+  /// 打开离线播放页时为 [entry] 选定队列：
+  /// - 已在保存的队列中：沿用它并跳到该位置；
+  /// - 保存的队列为空：以 [context]（所在列表，缺省为全部缓存）建立队列；
+  /// - 否则返回一个临时队列，保存的队列原样不动。
+  static OfflineQueue openFor(
     BiliDownloadEntryInfo entry, [
     List<BiliDownloadEntryInfo>? context,
   ]) {
-    final i = items.indexWhere((e) => e.cid == entry.cid);
+    // 重启后缓存目录读得较晚时，先把保存的队列还原出来再判断
+    final saved = instance.._restorePending();
+    final i = saved.items.indexWhere((e) => e.cid == entry.cid);
     if (i != -1) {
-      setIndex(i);
-      return;
+      return saved..setIndex(i);
     }
-    setQueue(context ?? libraryEntries(), start: entry);
+    final queue = saved.items.isEmpty ? saved : OfflineQueue._temporary(saved);
+    return queue..setQueue(context ?? queue.libraryEntries(), start: entry);
+  }
+
+  /// 播放页关闭时调用；对保存的队列无效
+  void release() {
+    if (isTemporary) _service.flagNotifier.remove(_sync);
   }
 
   /// 追加到队尾，返回实际新增的数量
@@ -321,7 +343,7 @@ class OfflineQueue {
   void setRepeat(PlayRepeat mode) {
     if (!repeatModes.contains(mode) || repeat.value == mode) return;
     repeat.value = mode;
-    _scheduleSave();
+    (_saved ?? this)._scheduleSave();
   }
 
   void cycleRepeat() {
@@ -332,7 +354,7 @@ class OfflineQueue {
   void setAudioOnly(bool value) {
     if (audioOnly.value == value) return;
     audioOnly.value = value;
-    _scheduleSave();
+    (_saved ?? this)._scheduleSave();
   }
 
   /// 开启：当前曲目排到第一，其余随机；关闭：恢复开启前的顺序

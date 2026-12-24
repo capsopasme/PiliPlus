@@ -12,7 +12,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:get/get.dart';
 
-/// 离线播放页的「简介」：显示并驱动全局离线播放队列 [OfflineQueue]
+/// 离线播放页的「简介」：显示并驱动本页的离线播放队列 [OfflineQueue]
 class LocalIntroController extends CommonIntroController {
   @override
   void queryVideoIntro() {}
@@ -41,7 +41,7 @@ class LocalIntroController extends CommonIntroController {
   @override
   bool get isShowOnlineTotal => false;
 
-  final queue = OfflineQueue.instance;
+  late final OfflineQueue queue;
 
   RxList<BiliDownloadEntryInfo> get list => queue.items;
   RxInt get index => queue.index;
@@ -50,12 +50,12 @@ class LocalIntroController extends CommonIntroController {
   void onInit() {
     super.onInit();
     videoDetail.value.title = videoDetailCtr.args['title'];
-    // 从缓存列表进入时队列已由入口设定好；其他途径（如搜索结果）进入、
-    // 或当前视频不在队列中时，以全部缓存为队列（原来的行为）。
+    // 从缓存列表进入时带有所在列表；其他途径（如搜索结果）进入且队列为空
+    // 或当前视频不在队列中时，以全部缓存作为列表。
     // 原来直接 Get.find<DownloadController>()：缓存页不在路由栈中时会崩溃，
     // 当前视频不在列表中时 index 为 -1 会越界
     final entry = videoDetailCtr.entry;
-    queue.prepareFor(entry);
+    queue = OfflineQueue.openFor(entry, videoDetailCtr.args['queueContext']);
     if (PlatformUtils.isMobile) {
       onVideoDetailChange(queue.current ?? entry);
     }
@@ -76,6 +76,12 @@ class LocalIntroController extends CommonIntroController {
         }
       });
     }
+  }
+
+  @override
+  void onClose() {
+    queue.release();
+    super.onClose();
   }
 
   /// 队列面板头部高度 + 每项 112

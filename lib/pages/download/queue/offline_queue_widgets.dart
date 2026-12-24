@@ -17,8 +17,12 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 打开离线播放页（队列应已由调用方设定）
-Future<void>? openOfflinePlayer(BiliDownloadEntryInfo entry) {
+/// 打开离线播放页。用哪个队列由 [OfflineQueue.openFor] 决定，
+/// [queueContext] 是点开视频时所在的列表
+Future<void>? openOfflinePlayer(
+  BiliDownloadEntryInfo entry, {
+  List<BiliDownloadEntryInfo>? queueContext,
+}) {
   return PageUtils.toVideoPage(
     aid: entry.avid,
     cid: entry.cid,
@@ -29,6 +33,7 @@ Future<void>? openOfflinePlayer(BiliDownloadEntryInfo entry) {
       'sourceType': SourceType.file,
       'entry': entry,
       'dirPath': entry.entryDirPath,
+      'queueContext': queueContext,
     },
   );
 }
@@ -127,8 +132,12 @@ class OfflineQueueHeader extends StatelessWidget {
     super.key,
     required this.onAudioOnly,
     required this.onClear,
+    this.queue,
     this.trailing,
   });
+
+  /// 为空时显示保存的队列
+  final OfflineQueue? queue;
 
   final ValueChanged<bool> onAudioOnly;
   final VoidCallback onClear;
@@ -138,7 +147,7 @@ class OfflineQueueHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final queue = OfflineQueue.instance;
+    final queue = this.queue ?? OfflineQueue.instance;
     final colorScheme = ColorScheme.of(context);
     Color tint(bool on) => on ? colorScheme.primary : colorScheme.outline;
     return SizedBox(
@@ -169,7 +178,7 @@ class OfflineQueueHeader extends StatelessWidget {
             ),
             const Spacer(),
             Text(
-              '$count 个',
+              queue.isTemporary ? '临时 $count 个' : '$count 个',
               style: TextStyle(fontSize: 13, color: colorScheme.outline),
             ),
             IconButton(
@@ -194,7 +203,10 @@ class OfflineQueueHeader extends StatelessWidget {
 
 /// 队列列表（可拖动排序，当前曲目不可移除）
 class OfflineQueueSliverList extends StatelessWidget {
-  const OfflineQueueSliverList({super.key, required this.onTap});
+  const OfflineQueueSliverList({super.key, required this.onTap, this.queue});
+
+  /// 为空时显示保存的队列
+  final OfflineQueue? queue;
 
   final void Function(int index, BiliDownloadEntryInfo entry) onTap;
 
@@ -202,7 +214,7 @@ class OfflineQueueSliverList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final queue = OfflineQueue.instance;
+    final queue = this.queue ?? OfflineQueue.instance;
     final theme = Theme.of(context);
     return Obx(() {
       final currIndex = queue.index.value;
